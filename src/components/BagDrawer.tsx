@@ -61,8 +61,8 @@ export const BagDrawer: React.FC = () => {
             transition={{ type: 'spring', damping: 28, stiffness: 260 }}
             className="fixed top-0 right-0 bottom-0 w-full max-w-md bg-[#F7F4EE] z-50 flex flex-col border-l border-[#141413]/15 shadow-2xl"
           >
-            <div className="p-5 border-b border-[#141413]/10 flex items-center justify-between">
-              <div>
+            <div className="p-5 border-b border-[#141413]/15 bg-sage-hearts flex items-center justify-between">
+              <div className="bg-[#F7F4EE]/92 px-3.5 py-2 rounded-2xl border border-[#141413]/12">
                 <h2 className="font-editorial text-2xl font-semibold">Discovery Bag</h2>
                 <p className="text-xs text-[#141413]/60">Ships directly from independent Indian studios</p>
               </div>
@@ -92,7 +92,7 @@ export const BagDrawer: React.FC = () => {
                 <div className="text-center py-16 space-y-3">
                   <p className="font-editorial text-2xl text-[#141413]/70">Your bag is empty</p>
                   <p className="text-xs text-[#141413]/55 max-w-xs mx-auto">
-                    Explore our editorial discovery feed or ask Meré Muse AI to curate objects for your personality.
+                    Explore our editorial discovery feed or ask Meré Scout to find objects for your personality.
                   </p>
                 </div>
               ) : (

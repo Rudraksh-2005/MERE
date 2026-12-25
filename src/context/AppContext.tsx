@@ -62,6 +62,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return sessionStorage.getItem('mere_entry_chosen') !== '1';
   });
 
+  useEffect(() => {
+    document.documentElement.removeAttribute('data-theme');
+    localStorage.removeItem('mere_theme');
+  }, []);
+
   const saveEntryPreferences = (categories: string[]) => {
     setPreferredCategories(categories);
     setHasChosenPreferences(true);

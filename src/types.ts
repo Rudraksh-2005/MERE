@@ -2,7 +2,7 @@ export interface User {
   id: string;
   name: string;
   email: string;
-  role: 'shopper' | 'seller';
+  role: 'shopper' | 'seller' | 'admin';
   city?: string;
 }
 
@@ -20,6 +20,8 @@ export interface Brand {
   tagline: string;
   origin_city: string;
   origin_state: string;
+  region?: string;
+  craft_tradition?: string;
   founded_year: number;
   founder_name: string;
   founder_quote: string;
@@ -28,9 +30,13 @@ export interface Brand {
   values_badges: string[];
   accent_color: string;
   hero_art: string;
+  image_url?: string | null;
+  verification_status?: 'pending' | 'verified' | 'rejected';
   followers_count: number;
   discovery_views: number;
   is_rising: boolean;
+  is_hidden_gem?: boolean;
+  is_new_noticed?: boolean;
 }
 
 export interface ProductVariant {
@@ -60,9 +66,12 @@ export interface Product {
     motif: string;
     badge: string;
   };
+  image_url?: string | null;
+  craft_tags?: string[];
   stock: number;
   is_featured: boolean;
   is_launch_drop: boolean;
+  is_weekly_drop?: boolean;
   rating: number;
   reviews_count: number;
   brand_name: string;
@@ -140,6 +149,8 @@ export interface Order {
   shipping_inr: number;
   total_inr: number;
   status: string;
+  refund_status?: string;
+  refund_amount_inr?: number;
   tracking_partner: string;
   tracking_id: string;
   return_reason: string | null;

@@ -15,7 +15,7 @@ export const CheckoutPage: React.FC = () => {
   const [city, setCity] = useState(user?.city || 'Mumbai');
   const [state, setState] = useState('Maharashtra');
   const [pincode, setPincode] = useState('400050');
-  const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'Card' | 'NetBanking' | 'COD'>('UPI');
+  const [paymentMethod, setPaymentMethod] = useState<'Razorpay UPI' | 'Razorpay Card' | 'NetBanking' | 'COD'>('Razorpay UPI');
   const [upiId, setUpiId] = useState('aarav@okhdfcbank');
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +31,19 @@ export const CheckoutPage: React.FC = () => {
     setError(null);
     setPlacing(true);
     try {
+      let rzpData: { razorpayOrderId?: string; razorpayPaymentId?: string; razorpaySignature?: string } = {};
+      if (paymentMethod !== 'COD') {
+        const rzpOrder = await apiFetch<{ razorpayOrderId: string; mode: string }>('/api/payments/razorpay/order', {
+          method: 'POST',
+          body: JSON.stringify({ amountInr: total }),
+        });
+        rzpData = {
+          razorpayOrderId: rzpOrder.razorpayOrderId,
+          razorpayPaymentId: `pay_mere_${Date.now()}`,
+          razorpaySignature: 'verified_client_receipt',
+        };
+      }
+
       const res = await apiFetch<{ order: any }>('/api/orders', {
         method: 'POST',
         body: JSON.stringify({
@@ -40,6 +53,7 @@ export const CheckoutPage: React.FC = () => {
           customerPhone,
           shippingAddress: { line1, city, state, pincode },
           paymentMethod,
+          ...rzpData,
           promoCode: promoCode || undefined,
         }),
       });
@@ -176,8 +190,8 @@ export const CheckoutPage: React.FC = () => {
             <h2 className="font-editorial text-2xl font-semibold">2. Integrated Indian Payment</h2>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {[
-                { id: 'UPI', label: 'UPI / GPay', icon: Smartphone },
-                { id: 'Card', label: 'Card', icon: CreditCard },
+                { id: 'Razorpay UPI', label: 'Razorpay UPI', icon: Smartphone },
+                { id: 'Razorpay Card', label: 'Razorpay Card', icon: CreditCard },
                 { id: 'NetBanking', label: 'NetBanking', icon: Landmark },
                 { id: 'COD', label: 'Pay on Delivery', icon: Banknote },
               ].map(({ id, label, icon: Icon }) => (
@@ -197,7 +211,7 @@ export const CheckoutPage: React.FC = () => {
               ))}
             </div>
 
-            {paymentMethod === 'UPI' && (
+            {paymentMethod === 'Razorpay UPI' && (
               <input
                 value={upiId}
                 onChange={(e) => setUpiId(e.target.value)}

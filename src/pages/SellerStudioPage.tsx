@@ -11,7 +11,7 @@ import {
   CheckCircle2,
   Rocket,
 } from 'lucide-react';
-import { apiFetch, formatINR } from '../lib/api';
+import { apiFetch, formatINR, getToken } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { Brand, Campaign, Product } from '../types';
 
@@ -30,10 +30,19 @@ interface StudioData {
 }
 
 export const SellerStudioPage: React.FC = () => {
-  const { user, setAuthModalOpen, updateSession } = useApp();
+  const { user, login, register, updateSession } = useApp();
   const [studio, setStudio] = useState<StudioData | null>(null);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<'overview' | 'inventory' | 'orders' | 'campaigns' | 'ai'>('overview');
+
+  // Dedicated Startup Sign-In / Register state
+  const [sAuthMode, setSAuthMode] = useState<'register' | 'login'>('register');
+  const [sName, setSName] = useState('');
+  const [sCity, setSCity] = useState('Bengaluru');
+  const [sEmail, setSEmail] = useState('');
+  const [sPassword, setSPassword] = useState('');
+  const [sAuthError, setSAuthError] = useState<string | null>(null);
+  const [sAuthBusy, setSAuthBusy] = useState(false);
 
   // Onboarding form
   const [obName, setObName] = useState('');
@@ -55,6 +64,8 @@ export const SellerStudioPage: React.FC = () => {
   const [npStock, setNpStock] = useState('25');
   const [npDesc, setNpDesc] = useState('');
   const [npWhy, setNpWhy] = useState('');
+  const [npImageUrl, setNpImageUrl] = useState<string | null>(null);
+  const [uploadingImg, setUploadingImg] = useState(false);
 
   // Campaign form
   const [cmpTitle, setCmpTitle] = useState('');
@@ -106,6 +117,25 @@ export const SellerStudioPage: React.FC = () => {
     }
   };
 
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingImg(true);
+    try {
+      const fd = new FormData();
+      fd.append('image', file);
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getToken()}` },
+        body: fd,
+      });
+      const data = await res.json();
+      if (data.imageUrl) setNpImageUrl(data.imageUrl);
+    } finally {
+      setUploadingImg(false);
+    }
+  };
+
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeBrand) return;
@@ -120,6 +150,7 @@ export const SellerStudioPage: React.FC = () => {
         stock: Number(npStock),
         description: npDesc,
         whyItExists: npWhy,
+        imageUrl: npImageUrl,
       }),
     });
     setNewProdOpen(false);
@@ -127,6 +158,7 @@ export const SellerStudioPage: React.FC = () => {
     setNpSub('');
     setNpDesc('');
     setNpWhy('');
+    setNpImageUrl(null);
     loadStudio();
   };
 
@@ -187,26 +219,185 @@ export const SellerStudioPage: React.FC = () => {
     }
   };
 
+  const handleStartupAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSAuthError(null);
+    setSAuthBusy(true);
+    try {
+      if (sAuthMode === 'login') {
+        await login(sEmail, sPassword);
+      } else {
+        await register({ name: sName, email: sEmail, password: sPassword, role: 'seller', city: sCity });
+      }
+    } catch (err: any) {
+      setSAuthError(err.message || 'Could not authenticate startup account');
+    } finally {
+      setSAuthBusy(false);
+    }
+  };
+
   if (!user) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-16 text-center space-y-6">
-        <span className="font-mono-tech text-xs uppercase tracking-[0.2em] text-[#C84B31]">
-          Meré Seller Ecosystem
-        </span>
-        <h1 className="font-editorial text-4xl sm:text-6xl font-semibold leading-tight">
-          Launch your brand nationwide. Zero code, zero ad-spend barrier.
-        </h1>
-        <p className="text-sm text-[#141413]/70 max-w-xl mx-auto">
-          Create an editorial storefront, manage inventory & orders, launch limited drops, and get AI-powered positioning & growth insights.
-        </p>
-        <div className="flex flex-wrap justify-center gap-3 pt-2">
-          <button
-            onClick={() => setAuthModalOpen(true)}
-            className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full bg-[#C84B31] text-[#F7F4EE] hover:bg-[#141413] text-sm font-medium transition-colors cursor-pointer"
-          >
-            <Store className="w-4 h-4" />
-            <span>Sign In or Register Your Startup</span>
-          </button>
+      <div className="relative min-h-[84vh] overflow-hidden flex items-center justify-center py-14 px-4 sm:px-6">
+        {/* Layered Oxblood Wavy Stripes + warm buttercream radial reading glow */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-oxblood-waves opacity-[0.32] pointer-events-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(ellipse 78% 72% at 50% 48%, rgba(249,242,226,0.72) 0%, rgba(249,242,226,0.34) 58%, rgba(54,16,20,0.18) 100%)',
+          }}
+        />
+        {/* Decorative floating corner sage-hearts swatch */}
+        <div
+          aria-hidden="true"
+          className="hidden lg:block absolute -top-10 -left-10 w-64 h-64 rounded-[3rem] bg-sage-hearts opacity-50 rotate-[12deg] border border-[#231412]/15 shadow-xl pointer-events-none"
+        />
+        {/* Decorative bottom-right gingham-stars swatch */}
+        <div
+          aria-hidden="true"
+          className="hidden lg:block absolute -bottom-12 -right-8 w-64 h-64 rounded-[3rem] bg-gingham-stars opacity-45 -rotate-[10deg] border border-[#4A1216]/25 shadow-xl pointer-events-none"
+        />
+
+        <div className="max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center relative z-10">
+          {/* Left Founder Manifesto Card */}
+          <div className="lg:col-span-6 space-y-6 bg-[#F9F2E2]/94 backdrop-blur-sm p-8 sm:p-9 rounded-[2rem] border border-[#4A1216]/18 shadow-2xl relative">
+            <span
+              aria-hidden="true"
+              className="hidden sm:block absolute -top-3 left-10 w-20 h-5 bg-red-stripe washi-tape -rotate-[5deg]"
+            />
+            <div className="flex items-center gap-3">
+              <img
+                src="/mere-logo.png"
+                alt="MERÉ"
+                className="w-10 h-10 rounded-full object-cover border border-[#4A1216]/20 shadow-sm shrink-0"
+              />
+              <span className="font-mono-tech text-[10px] uppercase tracking-[0.22em] text-[#8E1F24]">
+                MERÉ Startup Studio
+              </span>
+            </div>
+
+            <h1 className="font-editorial text-4xl sm:text-5xl font-medium leading-[1.02] text-[#231412]">
+              Bring your craft to <span className="italic text-[#8E1F24]">curious eyes.</span>
+            </h1>
+
+            <div className="divide-y divide-[#4A1216]/15 text-xs text-[#231412]/80">
+              <p className="py-2.5 flex items-baseline gap-3">
+                <span className="font-mono-tech text-[10px] text-[#8E1F24]">01</span>
+                <span>Zero-code editorial brand storefront &amp; story monograph.</span>
+              </p>
+              <p className="py-2.5 flex items-baseline gap-3">
+                <span className="font-mono-tech text-[10px] text-[#8E1F24]">02</span>
+                <span>Real product photo uploads, stock validation &amp; order tracking.</span>
+              </p>
+              <p className="py-2.5 flex items-baseline gap-3">
+                <span className="font-mono-tech text-[10px] text-[#8E1F24]">03</span>
+                <span>AI Seller Co-Pilot for copy, positioning &amp; 14-day launches.</span>
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 pt-1">
+              <div className="flex items-center -space-x-2.5">
+                <span aria-hidden="true" className="w-9 h-10 rounded-lg bg-oxblood-plaid border-2 border-[#F9F2E2] shadow-sm -rotate-6" />
+                <span aria-hidden="true" className="w-9 h-10 rounded-lg bg-sage-hearts border-2 border-[#F9F2E2] shadow-sm rotate-3" />
+                <span aria-hidden="true" className="w-9 h-10 rounded-lg bg-red-stripe border-2 border-[#F9F2E2] shadow-sm rotate-12" />
+              </div>
+              <span className="font-editorial italic text-sm text-[#231412]/70">
+                Built for small studios across India &amp; beyond
+              </span>
+            </div>
+          </div>
+
+          {/* Right Pinned Auth Card with Offset Backing */}
+          <div className="lg:col-span-6 relative">
+            <div
+              aria-hidden="true"
+              className="hidden sm:block absolute -bottom-3 -right-3 top-4 left-4 rounded-[2rem] bg-oxblood-polka opacity-85 border border-[#4A1216]/30 -rotate-[2deg] shadow-xl"
+            />
+            <span
+              aria-hidden="true"
+              className="hidden sm:block absolute -top-3 right-10 z-20 w-18 h-5 bg-sage-hearts washi-tape rotate-[5deg]"
+            />
+            <form
+              onSubmit={handleStartupAuth}
+              className="relative z-10 bg-[#F9F2E2] p-7 sm:p-9 rounded-[2rem] border border-[#4A1216]/20 shadow-2xl space-y-3.5"
+            >
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-full bg-[#EAE4D8]">
+                <button
+                  type="button"
+                  onClick={() => setSAuthMode('register')}
+                  className={`py-2 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+                    sAuthMode === 'register' ? 'bg-[#361014] text-[#F9F2E2]' : 'text-[#231412]/75'
+                  }`}
+                >
+                  Register Startup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSAuthMode('login')}
+                  className={`py-2 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+                    sAuthMode === 'login' ? 'bg-[#361014] text-[#F9F2E2]' : 'text-[#231412]/75'
+                  }`}
+                >
+                  Startup Sign In
+                </button>
+              </div>
+
+              {sAuthMode === 'register' && (
+                <>
+                  <input
+                    required
+                    value={sName}
+                    onChange={(e) => setSName(e.target.value)}
+                    placeholder="Founder full name"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#4A1216]/15 text-sm"
+                  />
+                  <input
+                    required
+                    value={sCity}
+                    onChange={(e) => setSCity(e.target.value)}
+                    placeholder="Studio city (e.g. Jaipur, Kochi, Bengaluru)"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#4A1216]/15 text-sm"
+                  />
+                </>
+              )}
+              <input
+                required
+                type="email"
+                value={sEmail}
+                onChange={(e) => setSEmail(e.target.value)}
+                placeholder="Startup / founder email"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#4A1216]/15 text-sm"
+              />
+              <input
+                required
+                type="password"
+                value={sPassword}
+                onChange={(e) => setSPassword(e.target.value)}
+                placeholder="Password (min 6 chars)"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#4A1216]/15 text-sm"
+              />
+              {sAuthError && <p className="text-xs text-[#8E1F24] font-medium">{sAuthError}</p>}
+              <button
+                type="submit"
+                disabled={sAuthBusy}
+                className="w-full py-3.5 rounded-full bg-[#361014] text-[#F9F2E2] hover:bg-[#8E1F24] text-sm font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Store className="w-4 h-4" />
+                <span>
+                  {sAuthBusy
+                    ? 'Please wait...'
+                    : sAuthMode === 'register'
+                    ? 'Create Startup Account'
+                    : 'Enter Startup Studio'}
+                </span>
+              </button>
+            </form>
+          </div>
         </div>
       </div>
     );
@@ -219,17 +410,60 @@ export const SellerStudioPage: React.FC = () => {
   // ONBOARDING WIZARD IF USER HAS NO BRAND YET
   if (!activeBrand) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-10 pb-24">
-        <div className="bg-[#FAF8F3] rounded-[2rem] border border-[#141413]/12 p-6 sm:p-10 space-y-6">
-          <div>
-            <span className="font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#C84B31]">
-              Zero-Code Brand Onboarding
-            </span>
-            <h1 className="font-editorial text-4xl font-semibold mt-1">Launch Your Studio on Meré</h1>
-            <p className="text-xs text-[#141413]/65 mt-1">
+      <div className="relative min-h-[84vh] overflow-hidden flex items-center justify-center py-14 px-4 sm:px-6">
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-oxblood-waves opacity-[0.30] pointer-events-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(ellipse 78% 72% at 50% 48%, rgba(249,242,226,0.74) 0%, rgba(249,242,226,0.34) 58%, rgba(54,16,20,0.16) 100%)',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className="hidden lg:block absolute -top-10 -left-10 w-64 h-64 rounded-[3rem] bg-sage-hearts opacity-50 rotate-[12deg] border border-[#231412]/15 shadow-xl pointer-events-none"
+        />
+        <div
+          aria-hidden="true"
+          className="hidden lg:block absolute -bottom-12 -right-8 w-64 h-64 rounded-[3rem] bg-gingham-stars opacity-45 -rotate-[10deg] border border-[#4A1216]/25 shadow-xl pointer-events-none"
+        />
+
+        <div className="max-w-3xl w-full mx-auto relative z-10">
+          <div
+            aria-hidden="true"
+            className="hidden sm:block absolute -bottom-3 -right-3 top-4 left-4 rounded-[2.25rem] bg-oxblood-polka opacity-85 border border-[#4A1216]/30 -rotate-[1.8deg] shadow-xl"
+          />
+          <span
+            aria-hidden="true"
+            className="hidden sm:block absolute -top-3 left-12 z-20 w-20 h-5 bg-red-stripe washi-tape -rotate-[5deg]"
+          />
+          <span
+            aria-hidden="true"
+            className="hidden sm:block absolute -top-3 right-12 z-20 w-18 h-5 bg-sage-hearts washi-tape rotate-[5deg]"
+          />
+          <div className="relative z-10 bg-[#F9F2E2] rounded-[2rem] border border-[#4A1216]/20 p-7 sm:p-10 shadow-2xl space-y-6">
+            <div className="flex items-center gap-3">
+              <img
+                src="/mere-logo.png"
+                alt="MERÉ"
+                className="w-10 h-10 rounded-full object-cover border border-[#4A1216]/20 shadow-sm shrink-0"
+              />
+              <div>
+                <span className="font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#8E1F24] block">
+                  Zero-Code Brand Onboarding
+                </span>
+                <h1 className="font-editorial text-3xl sm:text-4xl font-semibold leading-tight text-[#231412]">
+                  Launch Your Studio on <span className="italic text-[#8E1F24]">Meré</span>
+                </h1>
+              </div>
+            </div>
+            <p className="text-xs text-[#231412]/70">
               Your editorial storefront goes live immediately in the Discovery Feed.
             </p>
-          </div>
 
           <form onSubmit={handleOnboard} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -311,6 +545,7 @@ export const SellerStudioPage: React.FC = () => {
               <span>{obBusy ? 'Creating Storefront...' : 'Publish Brand Storefront'}</span>
             </button>
           </form>
+          </div>
         </div>
       </div>
     );
@@ -319,17 +554,24 @@ export const SellerStudioPage: React.FC = () => {
   const analytics = studio?.analytics;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 pb-24 space-y-8">
+    <div className="relative min-h-[80vh] overflow-hidden">
+      {/* UNIQUE TAB 3: OXBLOOD WAVY STRIPES (RICHER OPACITY) */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 bg-oxblood-waves opacity-[0.22] pointer-events-none"
+      />
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 pb-24 space-y-8 relative z-10">
       {/* HEADER */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-[#141413] text-[#F7F4EE] p-6 sm:p-8 rounded-3xl">
-        <div>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-oxblood-waves relative overflow-hidden text-[#F9F2E2] p-6 sm:p-8 rounded-3xl border border-[#4A1216]/30 shadow-xl">
+        <div aria-hidden="true" className="absolute inset-0 bg-[#3E1115]/40 pointer-events-none" />
+        <div className="relative z-10">
           <span className="font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#E29D3E]">
             Seller Studio • {activeBrand.origin_city}
           </span>
           <h1 className="font-editorial text-3xl sm:text-4xl font-semibold mt-1">{activeBrand.name}</h1>
           <p className="text-xs text-[#F7F4EE]/70 mt-1">{activeBrand.tagline}</p>
         </div>
-        <div className="flex flex-wrap gap-2.5">
+        <div className="flex flex-wrap gap-2.5 relative z-10">
           <Link
             to={`/brand/${activeBrand.slug}`}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F7F4EE]/12 hover:bg-[#F7F4EE]/20 text-xs font-medium"
@@ -489,6 +731,13 @@ export const SellerStudioPage: React.FC = () => {
                 placeholder="Why It Exists (1-line maker story)"
                 className="w-full px-3.5 py-2 rounded-xl bg-[#F7F4EE] border border-[#141413]/15 text-xs"
               />
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="px-3.5 py-2 rounded-xl bg-[#EAE4D8] text-xs font-medium cursor-pointer hover:bg-[#141413] hover:text-[#F7F4EE] transition-colors">
+                  {uploadingImg ? 'Uploading...' : npImageUrl ? 'Photo Uploaded ✓' : 'Upload Product Photo'}
+                  <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleImageUpload} className="hidden" />
+                </label>
+                {npImageUrl && <span className="font-mono-tech text-[10px] text-[#4E6E58]">{npImageUrl}</span>}
+              </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="submit"
@@ -733,6 +982,7 @@ export const SellerStudioPage: React.FC = () => {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 };

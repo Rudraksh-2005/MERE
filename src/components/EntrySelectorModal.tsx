@@ -34,8 +34,9 @@ export const EntrySelectorModal: React.FC = () => {
             animate={{ scale: 1, y: 0, opacity: 1 }}
             exit={{ scale: 0.94, y: 20, opacity: 0 }}
             transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-3xl bg-[#F7F4EE] rounded-[2rem] border border-[#141413]/15 p-6 sm:p-10 shadow-2xl max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-3xl bg-red-stripe p-3 sm:p-5 rounded-[2.25rem] border-2 border-[#141413] shadow-2xl max-h-[90vh] overflow-y-auto"
           >
+            <div className="bg-[#F7F4EE] p-6 sm:p-9 rounded-[1.5rem] border border-[#141413]/20">
             <div className="flex items-center justify-between gap-4 mb-2">
               <span className="inline-flex items-center gap-2 font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#C84B31]">
                 <Compass className="w-3.5 h-3.5" />
@@ -104,6 +105,7 @@ export const EntrySelectorModal: React.FC = () => {
                 </span>
                 <ArrowRight className="w-4 h-4" />
               </button>
+            </div>
             </div>
           </motion.div>
         </motion.div>

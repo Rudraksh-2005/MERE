@@ -5,13 +5,22 @@
     --font-serif: 'Cormorant Garamond', Georgia, serif;
     --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
+    --mere-cream: #F9F2E2;
+    --mere-oxblood: #4A1216;
+    --mere-crimson: #8E1F24;
+    --mere-sage: #8EA09B;
+    --mere-ink: #231412;
+    --mere-surface: #F9F2E2;
+    --mere-border: rgba(74, 18, 22, 0.14);
   }
 
+  html,
   body {
     font-family: var(--font-sans);
-    background-color: #F7F4EE;
-    color: #141413;
+    background-color: var(--mere-cream);
+    color: var(--mere-ink);
     overflow-x: hidden;
+    max-width: 100vw;
   }
 }
 
@@ -112,4 +121,101 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* Custom uploaded tactile editorial backgrounds */
+.bg-red-stripe {
+  background-image: url('/backgrounds/red-stripe.png');
+  background-repeat: repeat;
+  background-size: 220px auto;
+}
+
+.bg-sage-hearts {
+  background-image: url('/backgrounds/sage-hearts.png');
+  background-repeat: repeat;
+  background-size: 260px auto;
+}
+
+.bg-corduroy-gingham {
+  background-image: url('/backgrounds/corduroy-gingham.jpg');
+  background-repeat: repeat-y;
+  background-size: cover;
+  background-position: left center;
+}
+
+.bg-cream-polka {
+  background-image: url('/backgrounds/cream-polka.png');
+  background-repeat: repeat;
+  background-size: 200px auto;
+}
+
+.bg-oxblood-polka {
+  background-image: url('/backgrounds/oxblood-polka.jpg');
+  background-repeat: repeat;
+  background-size: 180px auto;
+}
+
+.bg-crimson-spiral {
+  background-image: url('/backgrounds/crimson-spiral.jpg');
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: center;
+}
+
+.bg-gingham-stars {
+  background-image: url('/backgrounds/gingham-stars.jpg');
+  background-repeat: repeat;
+  background-size: 280px auto;
+  background-position: center;
+}
+
+.bg-oxblood-waves {
+  background-image: url('/backgrounds/oxblood-waves.png?v=2');
+  background-repeat: repeat;
+  background-size: 220px auto;
+  background-position: center;
+}
+
+.bg-navy-stars {
+  background-image: url('/backgrounds/navy-stars.png');
+  background-repeat: repeat;
+  background-size: 320px auto;
+  background-position: center;
+}
+
+.bg-oxblood-plaid {
+  background-image: url('/backgrounds/oxblood-plaid.jpg');
+  background-repeat: repeat;
+  background-size: 280px auto;
+  background-position: center;
+}
+
+/* Creative washi-tape strip effect */
+.washi-tape {
+  opacity: 0.92;
+  box-shadow: 0 3px 8px rgba(35, 20, 18, 0.16);
+  border-radius: 3px;
+}
+
+/* Slow spinning postal seal */
+@keyframes slow-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.animate-slow-spin {
+  animation: slow-spin 22s linear infinite;
+}
+
+/* Infinite editorial marquee */
+@keyframes mere-marquee {
+  0% { transform: translateX(0%); }
+  100% { transform: translateX(-50%); }
+}
+.animate-mere-marquee {
+  display: flex;
+  width: max-content;
+  animation: mere-marquee 30s linear infinite;
+}
+.animate-mere-marquee:hover {
+  animation-play-state: paused;
 }

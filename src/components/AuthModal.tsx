@@ -5,8 +5,7 @@ import { useApp } from '../context/AppContext';
 
 export const AuthModal: React.FC = () => {
   const { authModalOpen, setAuthModalOpen, login, register } = useApp();
-  const [mode, setMode] = useState<'login' | 'register'>('register');
-  const [role, setRole] = useState<'shopper' | 'seller'>('seller');
+  const [mode, setMode] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -22,7 +21,7 @@ export const AuthModal: React.FC = () => {
       if (mode === 'login') {
         await login(email, password);
       } else {
-        await register({ name, email, password, role, city });
+        await register({ name, email, password, role: 'shopper', city });
       }
     } catch (err: any) {
       setError(err.message || 'Authentication failed');
@@ -44,8 +43,9 @@ export const AuthModal: React.FC = () => {
             initial={{ scale: 0.95, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.95, opacity: 0 }}
-            className="w-full max-w-md bg-[#F7F4EE] rounded-3xl border border-[#141413]/15 p-6 sm:p-8 shadow-2xl relative"
+            className="w-full max-w-md bg-oxblood-polka p-3 sm:p-4 rounded-[2.25rem] border border-[#141413]/25 shadow-2xl relative"
           >
+            <div className="bg-[#F7F4EE] rounded-[1.5rem] p-6 sm:p-7 relative">
             <button
               onClick={() => setAuthModalOpen(false)}
               className="absolute top-5 right-5 p-2 rounded-full hover:bg-[#141413]/8 cursor-pointer"
@@ -60,26 +60,12 @@ export const AuthModal: React.FC = () => {
               {mode === 'login' ? 'Welcome back' : 'Join Independent India'}
             </h2>
             <p className="text-xs text-[#141413]/65 mt-1 mb-5">
-              Sign in as a shopper or register your new startup to launch your storefront and add products.
+              Sign in or create your shopper account to save studios, track orders, and leave verified reviews.
             </p>
 
             <form onSubmit={handleSubmit} className="space-y-3">
               {mode === 'register' && (
                 <>
-                  <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#EAE4D8]/70">
-                    {(['shopper', 'seller'] as const).map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        onClick={() => setRole(r)}
-                        className={`py-1.5 rounded-lg text-xs font-medium capitalize cursor-pointer ${
-                          role === r ? 'bg-[#141413] text-[#F7F4EE]' : 'text-[#141413]/70'
-                        }`}
-                      >
-                        {r === 'seller' ? 'Startup Founder' : 'Shopper'}
-                      </button>
-                    ))}
-                  </div>
                   <input
                     required
                     value={name}
@@ -133,6 +119,7 @@ export const AuthModal: React.FC = () => {
                 {mode === 'login' ? 'Create an account' : 'Sign in'}
               </button>
             </p>
+            </div>
           </motion.div>
         </motion.div>
       )}

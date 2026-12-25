@@ -1,4 +1,4 @@
-import { db } from './db';
+import { queryAll, queryOne } from './db';
 
 export interface ShopperDiscoveryInput {
   personality: string[];
@@ -21,11 +21,13 @@ interface RawProductRow {
   why_it_exists: string;
   materials: string;
   craft_origin: string;
+  craft_tags: string;
   variants: string;
   personality_tags: string;
   interest_tags: string;
   occasion_tags: string;
   art_theme: string;
+  image_url: string | null;
   stock: number;
   rating: number;
   reviews_count: number;
@@ -47,18 +49,113 @@ function tokenize(text: string): string[] {
     .filter((w) => w.length > 2);
 }
 
-export function discoverForShopper(input: ShopperDiscoveryInput) {
-  const rows = db
-    .prepare(
-      `SELECT p.*, b.name as brand_name, b.slug as brand_slug, b.origin_city, b.origin_state,
-              b.tagline as brand_tagline, b.accent_color, b.aesthetic_tags, b.values_badges
-       FROM products p
-       JOIN brands b ON p.brand_id = b.id
-       WHERE p.stock > 0`
-    )
-    .all() as unknown as RawProductRow[];
+async function callLLM(systemPrompt: string, userPrompt: string): Promise<{ provider: 'gemini' | 'openai'; text: string } | null> {
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  const openaiKey = process.env.OPENAI_API_KEY?.trim();
 
-  const promptTokens = tokenize(input.needOrPrompt || '');
+  if (geminiKey) {
+    try {
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.4 },
+          }),
+        }
+      );
+      if (resp.ok) {
+        const data = (await resp.json()) as any;
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (text) return { provider: 'gemini', text };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  if (openaiKey) {
+    try {
+      const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${openaiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          response_format: { type: 'json_object' },
+          temperature: 0.4,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as any;
+        const text = data?.choices?.[0]?.message?.content;
+        if (text) return { provider: 'openai', text };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  return null;
+}
+
+export async function discoverForShopper(input: ShopperDiscoveryInput) {
+  const rows = await queryAll<RawProductRow>(
+    `SELECT p.*, b.name as brand_name, b.slug as brand_slug, b.origin_city, b.origin_state,
+            b.tagline as brand_tagline, b.accent_color, b.aesthetic_tags, b.values_badges
+     FROM products p
+     JOIN brands b ON p.brand_id = b.id
+     WHERE p.stock > 0 AND b.verification_status = 'verified'`
+  );
+
+  // Optional LLM Intent Extraction grounded strictly in catalog
+  let llmKeywords: string[] = [];
+  let llmProvider: 'gemini' | 'openai' | 'mere-semantic-engine' = 'mere-semantic-engine';
+  let llmEditorialNote: string | null = null;
+  let llmCapsuleName: string | null = null;
+
+  const catalogSummary = rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    brand: r.brand_name,
+    city: r.origin_city,
+    category: r.category,
+    price_inr: r.price_inr,
+    materials: r.materials,
+  }));
+
+  const llmRes = await callLLM(
+    `You are MERÉ Scout, an expert AI brand scout for independent brands worldwide.
+Given a shopper's profile and the verified catalog JSON, return JSON with:
+{ "capsuleName": string, "editorialNote": string, "extractedKeywords": string[], "topProductReasons": Record<string, string> }
+Only reference product IDs from the provided catalog.`,
+    JSON.stringify({ shopper: input, catalog: catalogSummary })
+  );
+
+  let llmReasons: Record<string, string> = {};
+  if (llmRes) {
+    try {
+      const parsed = JSON.parse(llmRes.text);
+      llmProvider = llmRes.provider;
+      llmKeywords = Array.isArray(parsed.extractedKeywords) ? parsed.extractedKeywords : [];
+      llmEditorialNote = parsed.editorialNote || null;
+      llmCapsuleName = parsed.capsuleName || null;
+      llmReasons = parsed.topProductReasons || {};
+    } catch {
+      // ignore malformed JSON
+    }
+  }
+
+  const promptTokens = tokenize(`${input.needOrPrompt || ''} ${llmKeywords.join(' ')}`);
   const personalityLower = input.personality.map((s) => s.toLowerCase());
   const interestsLower = input.interests.map((s) => s.toLowerCase());
   const occasionLower = (input.occasion || '').toLowerCase();
@@ -67,20 +164,19 @@ export function discoverForShopper(input: ShopperDiscoveryInput) {
     const pTags: string[] = JSON.parse(row.personality_tags || '[]');
     const iTags: string[] = JSON.parse(row.interest_tags || '[]');
     const oTags: string[] = JSON.parse(row.occasion_tags || '[]');
+    const craftTags: string[] = JSON.parse(row.craft_tags || '[]');
     const aestheticTags: string[] = JSON.parse(row.aesthetic_tags || '[]');
     const valuesBadges: string[] = JSON.parse(row.values_badges || '[]');
 
-    let score = 42; // baseline discovery affinity
+    let score = 42;
     const reasons: string[] = [];
 
-    // 1. Personality match
     const pMatches = pTags.filter((t) => personalityLower.includes(t.toLowerCase()));
     if (pMatches.length > 0) {
       score += pMatches.length * 14;
       reasons.push(`resonates with your ${pMatches.slice(0, 2).join(' & ')} sensibility`);
     }
 
-    // 2. Interest match
     const iMatches = iTags.filter((t) =>
       interestsLower.some((ui) => t.toLowerCase().includes(ui) || ui.includes(t.toLowerCase()))
     );
@@ -89,13 +185,11 @@ export function discoverForShopper(input: ShopperDiscoveryInput) {
       reasons.push(`crafted for ${iMatches.slice(0, 2).join(' and ')} enthusiasts`);
     }
 
-    // 3. Occasion match
     if (occasionLower && oTags.some((o) => o.toLowerCase().includes(occasionLower))) {
       score += 10;
       reasons.push(`tailored for ${input.occasion}`);
     }
 
-    // 4. Semantic text overlap
     const searchable = [
       row.name,
       row.subtitle,
@@ -106,6 +200,7 @@ export function discoverForShopper(input: ShopperDiscoveryInput) {
       row.craft_origin,
       row.brand_name,
       row.origin_city,
+      ...craftTags,
       ...aestheticTags,
       ...pTags,
       ...iTags,
@@ -116,10 +211,9 @@ export function discoverForShopper(input: ShopperDiscoveryInput) {
     const matchedKeywords = promptTokens.filter((tok) => searchable.includes(tok));
     if (matchedKeywords.length > 0) {
       score += Math.min(24, matchedKeywords.length * 7);
-      reasons.push(`directly answers your search for "${matchedKeywords.slice(0, 3).join(', ')}"`);
+      reasons.push(`matches your intent around "${matchedKeywords.slice(0, 3).join(', ')}"`);
     }
 
-    // 5. Budget fit in INR
     const withinBudget = row.price_inr <= input.budgetMaxInr;
     if (withinBudget) {
       const ratio = row.price_inr / Math.max(input.budgetMaxInr, 1);
@@ -132,22 +226,24 @@ export function discoverForShopper(input: ShopperDiscoveryInput) {
     const clampedScore = Math.max(54, Math.min(99, Math.round(score)));
 
     const aiReason =
-      reasons.length > 0
+      llmReasons[row.id] ||
+      (reasons.length > 0
         ? `Selected from ${row.origin_city} because it ${reasons.join(', ')}. ${
             withinBudget
-              ? `Comfortably fits your ₹${input.budgetMaxInr.toLocaleString('en-IN')} budget.`
-              : `Slightly above ₹${input.budgetMaxInr.toLocaleString('en-IN')} — use launch code MERE10 for 10% off.`
+              ? `Fits your ₹${input.budgetMaxInr.toLocaleString('en-IN')} budget.`
+              : `Slightly above ₹${input.budgetMaxInr.toLocaleString('en-IN')} — check active launch codes.`
           }`
-        : `Handpicked from ${row.brand_name} in ${row.origin_city} for its small-batch provenance and tactile craftsmanship.`;
+        : `Handpicked from ${row.brand_name} in ${row.origin_city} for its small-batch provenance and tactile craftsmanship.`);
 
     return {
       product: {
         ...row,
-        variants: JSON.parse(row.variants),
+        variants: JSON.parse(row.variants || '[]'),
         personality_tags: pTags,
         interest_tags: iTags,
         occasion_tags: oTags,
-        art_theme: JSON.parse(row.art_theme),
+        craft_tags: craftTags,
+        art_theme: JSON.parse(row.art_theme || '{}'),
         aesthetic_tags: aestheticTags,
         values_badges: valuesBadges,
       },
@@ -163,9 +259,7 @@ export function discoverForShopper(input: ShopperDiscoveryInput) {
   });
 
   const topMatches = scored.slice(0, 6);
-
-  // Deduplicate top brands
-  const brandMap = new Map<string, { id: string; slug: string; name: string; origin_city: string; tagline: string; accent_color: string; topScore: number }>();
+  const brandMap = new Map<string, any>();
   for (const item of topMatches) {
     if (!brandMap.has(item.product.brand_id)) {
       brandMap.set(item.product.brand_id, {
@@ -180,21 +274,20 @@ export function discoverForShopper(input: ShopperDiscoveryInput) {
     }
   }
 
-  const personaSummary =
-    input.personality.length > 0
-      ? `Your Meré Muse Profile blends ${input.personality.join(' + ')} energy`
-      : 'Your Meré Muse Discovery Profile';
-
-  const editorialNote = `${personaSummary} with a focus on ${
-    input.interests.length > 0 ? input.interests.join(', ') : 'independent Indian craft'
-  } under ₹${input.budgetMaxInr.toLocaleString('en-IN')}. We prioritized small-batch makers with transparent provenance over mass-market alternatives.`;
+  const editorialNote =
+    llmEditorialNote ||
+    `Your Meré Scout Profile blends ${input.personality.join(' + ') || 'independent'} taste with ${
+      input.interests.join(', ') || 'Indian craft'
+    } under ₹${input.budgetMaxInr.toLocaleString('en-IN')}. Every match is grounded in verified studio stock.`;
 
   return {
+    aiPoweredBy: llmProvider,
     editorialNote,
     capsuleName:
-      input.personality[0] && input.interests[0]
+      llmCapsuleName ||
+      (input.personality[0] && input.interests[0]
         ? `The ${input.personality[0]} ${input.interests[0]} Edit`
-        : 'The Independent India Capsule',
+        : 'The Independent India Capsule'),
     matches: topMatches,
     recommendedBrands: Array.from(brandMap.values()),
   };
@@ -211,46 +304,73 @@ export interface SellerAssistInput {
   brandId?: string;
 }
 
-export function generateSellerInsights(input: SellerAssistInput) {
+export async function generateSellerInsights(input: SellerAssistInput) {
   const { mode, brandName, originCity, category, productName, rawNotes, priceInr = 2200, brandId } = input;
+
+  let orderCount = 0;
+  let revenue = 0;
+  let views = 0;
+  if (brandId) {
+    const stats = await queryOne<{ orders: number; rev: number }>(
+      `SELECT COUNT(DISTINCT order_id) as orders, COALESCE(SUM(quantity * unit_price_inr), 0) as rev
+       FROM order_items WHERE brand_id = ?`,
+      [brandId]
+    );
+    const brandRow = await queryOne<{ discovery_views: number }>(
+      'SELECT discovery_views FROM brands WHERE id = ?',
+      [brandId]
+    );
+    orderCount = Number(stats?.orders || 0);
+    revenue = Number(stats?.rev || 0);
+    views = Number(brandRow?.discovery_views || 0);
+  }
+
+  // Try LLM first if configured
+  const llmRes = await callLLM(
+    `You are the MERÉ AI Seller Co-Pilot helping an independent Indian brand founder. Return structured JSON matching the requested mode.`,
+    JSON.stringify({ ...input, liveMetrics: { orderCount, revenue, views } })
+  );
+
+  if (llmRes) {
+    try {
+      const parsed = JSON.parse(llmRes.text);
+      return { ...parsed, mode, aiPoweredBy: llmRes.provider };
+    } catch {
+      // fallback below
+    }
+  }
 
   if (mode === 'description') {
     const item = productName || 'Signature Craft Edition';
     const notes = rawNotes || 'handcrafted in small batches with natural local materials';
     return {
       mode,
+      aiPoweredBy: 'mere-semantic-engine',
       headline: `Editorial Copy for ${item}`,
       subtitle: `Small-batch ${category.toLowerCase()} shaped in ${originCity} — built for tactile daily rituals.`,
       description: `${item} by ${brandName} reimagines ${category.toLowerCase()} through an unapologetically local lens. Created in ${originCity}, each piece is ${notes}. Designed to age with character rather than end up in a landfill, it brings studio-grade provenance into modern Indian homes.`,
       whyItExists: `Mass-produced ${category.toLowerCase()} strips away the maker's hand. ${brandName} exists to keep ${originCity}'s craft lineage alive while meeting contemporary minimalist standards.`,
-      suggestedTags: ['Small-Batch', originCity, 'Zero-Plastic', 'Story-Led', category],
       pricingGuidance:
         priceInr < 1500
-          ? `At ₹${priceInr.toLocaleString('en-IN')}, this sits in India's high-velocity gifting & impulse discovery sweet spot. Consider a 2-pack bundle at ₹${Math.round(priceInr * 1.8).toLocaleString('en-IN')}.`
-          : `At ₹${priceInr.toLocaleString('en-IN')}, emphasize material provenance and repairability to justify premium indie positioning.`,
+          ? `At ₹${priceInr.toLocaleString('en-IN')}, this sits in India's high-velocity gifting sweet spot. Consider a 2-pack bundle at ₹${Math.round(priceInr * 1.8).toLocaleString('en-IN')}.`
+          : `At ₹${priceInr.toLocaleString('en-IN')}, emphasize material provenance and repairability to justify indie positioning.`,
     };
   }
 
   if (mode === 'positioning') {
     return {
       mode,
+      aiPoweredBy: 'mere-semantic-engine',
       headline: `Brand Positioning Blueprint — ${brandName}`,
       positioningStatement: `For design-conscious Indian discoverers tired of soulless marketplace clones, ${brandName} is the ${originCity}-born ${category.toLowerCase()} studio that pairs transparent regional craft with contemporary utility.`,
-      antiCommodityAngle: `Never compete on "lowest price" with Amazon or Meesho. Lead with founder voice, batch numbers, and ${originCity} material origin.`,
-      targetPersonas: [
-        'Urban Cultural Explorers (24–38, Bengaluru / Mumbai / Delhi / Pune) who value provenance over logos.',
-        'Conscious Gifters seeking meaningful ₹1,000–₹5,000 Indian indie gifts with a story card inside.',
-      ],
-      visualDirection: [
-        'Show raw materials & studio hands alongside the finished object.',
-        'Include a printed Batch & Maker card in every parcel to drive organic Instagram Stories.',
-      ],
+      antiCommodityAngle: `Never compete on "lowest price". Lead with founder voice, batch numbers, and ${originCity} material origin.`,
     };
   }
 
   if (mode === 'launch_strategy') {
     return {
       mode,
+      aiPoweredBy: 'mere-semantic-engine',
       headline: `14-Day Zero-Ad-Spend Launch Playbook`,
       phases: [
         {
@@ -260,61 +380,43 @@ export function generateSellerInsights(input: SellerAssistInput) {
         },
         {
           phase: 'Days 5–9 · Founders Batch Drop',
-          action: `Activate a limited-time Launch Campaign (10% off with a custom code like ${brandName.replace(/[^A-Za-z]/g, '').slice(0, 5).toUpperCase()}10) to trigger Meré Rising Feed placement.`,
+          action: `Activate a limited-time Launch Campaign (10% off) to trigger Meré Weekly Curated Drops placement.`,
           kpi: 'Convert early discoverers within 72 hours.',
         },
         {
-          phase: 'Days 10–14 · Micro-Community Seeding',
-          action: 'Send 5 numbered Batch 001 units to niche Indian design, coffee, or craft creators for honest unboxing notes.',
-          kpi: 'Generate 5+ verified photo reviews on your Meré product page.',
+          phase: 'Days 10–14 · Community Collections',
+          action: 'Partner with 5 Indian creators to feature your flagship object in Community Collections.',
+          kpi: 'Generate 5+ verified-purchase reviews on your Meré product page.',
         },
       ],
     };
   }
 
-  // growth_insights (uses real DB metrics if brandId provided)
-  let orderCount = 0;
-  let revenue = 0;
-  let views = 1400;
-  if (brandId) {
-    const stats = db
-      .prepare(
-        `SELECT COUNT(DISTINCT order_id) as orders, COALESCE(SUM(quantity * unit_price_inr), 0) as rev
-         FROM order_items WHERE brand_id = ?`
-      )
-      .get(brandId) as { orders: number; rev: number };
-    const brandRow = db.prepare('SELECT discovery_views FROM brands WHERE id = ?').get(brandId) as
-      | { discovery_views: number }
-      | undefined;
-    orderCount = stats?.orders || 0;
-    revenue = stats?.rev || 0;
-    views = brandRow?.discovery_views || 1400;
-  }
-
   return {
     mode: 'growth_insights',
+    aiPoweredBy: 'mere-semantic-engine',
     headline: `Live Market & Growth Intelligence for ${brandName}`,
     metricsSnapshot: {
       discoveryViews: views,
       ordersCompleted: orderCount,
       revenueInr: revenue,
-      estimatedConversion: `${((Math.max(orderCount, 1) / Math.max(views / 100, 1)) * 1.8).toFixed(1)}%`,
+      estimatedConversion: views > 0 ? `${((orderCount / Math.max(views / 100, 1)) * 1.8).toFixed(1)}%` : '0.0%',
     },
     recommendations: [
       {
         title: 'Unlock Discovery Bundles',
         impact: '+24% Average Order Value',
-        detail: `Shoppers discovering ${category} on Meré frequently pair a hero item with a sub-₹1,200 add-on. Add an entry-priced studio object to capture first-time buyers.`,
+        detail: `Shoppers discovering ${category} on Meré frequently pair a hero item with a sub-₹1,200 studio object.`,
       },
       {
-        title: 'Activate PIN-Code Same-Week Dispatch Badge',
+        title: 'Activate Shiprocket 48-Hr Dispatch',
         impact: '+18% Checkout Completion',
-        detail: `Metro buyers in Mumbai, Bengaluru, and NCR convert faster when dispatch from ${originCity} is clearly marked as 48-hour dispatch.`,
+        detail: `Metro buyers convert faster when dispatch from ${originCity} is marked with verified PIN-code delivery dates.`,
       },
       {
-        title: 'Refresh AI Personality Tags',
-        impact: '+31% Meré Muse Impressions',
-        detail: 'Tagging products with specific occasions ("Housewarming", "Morning Ritual", "Desk Upgrade") boosts appearances in AI-curated capsules.',
+        title: 'Refresh Meré Scout Tags',
+        impact: '+31% MERÉ Scout Impressions',
+        detail: 'Tagging products with specific occasions ("Housewarming", "Morning Ritual", "Desk Upgrade") boosts AI capsule appearances.',
       },
     ],
   };

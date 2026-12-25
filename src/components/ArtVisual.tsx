@@ -5,6 +5,7 @@ interface ArtVisualProps {
   palette?: string[];
   badge?: string;
   originCity?: string;
+  imageUrl?: string | null;
   className?: string;
 }
 
@@ -13,6 +14,7 @@ export const ArtVisual: React.FC<ArtVisualProps> = ({
   palette = ['#C84B31', '#E7D8C9', '#141413'],
   badge,
   originCity,
+  imageUrl,
   className = '',
 }) => {
   const [primary = '#C84B31', secondary = '#EAE4D8', dark = '#141413'] = palette;
@@ -174,7 +176,11 @@ export const ArtVisual: React.FC<ArtVisualProps> = ({
 
   return (
     <div className={`relative overflow-hidden select-none ${className}`}>
-      {renderMotif()}
+      {imageUrl ? (
+        <img src={imageUrl} alt={badge || 'Studio object'} className="w-full h-full object-cover" />
+      ) : (
+        renderMotif()
+      )}
       {badge && (
         <span className="absolute top-3 left-3 font-mono-tech text-[10px] tracking-[0.14em] uppercase px-2.5 py-1 rounded-full bg-[#141413]/90 text-[#F7F4EE] backdrop-blur-sm">
           {badge}

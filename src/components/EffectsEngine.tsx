@@ -10,57 +10,46 @@ import { ArtVisual } from './ArtVisual';
 export const PourScroll: React.FC = () => {
   const { scrollYProgress } = useScroll();
   const smoothProgress = useSpring(scrollYProgress, { stiffness: 100, damping: 20, restDelta: 0.001 });
-  const pourHeight = useTransform(smoothProgress, [0, 1], ['8%', '100%']);
   const pourWidth = useTransform(smoothProgress, [0, 1], ['4%', '100%']);
 
   return (
-    <>
-      {/* Top liquid pour ribbon */}
-      <div aria-hidden="true" className="fixed top-0 left-0 right-0 h-1.5 z-50 pointer-events-none bg-[#141413]/10">
-        <motion.div
-          style={{ width: pourWidth }}
-          className="h-full bg-gradient-to-r from-[#E29D3E] via-[#C84B31] to-[#7A2315] shadow-[0_0_16px_rgba(200,75,49,0.85)]"
-        />
-      </div>
-
-      {/* Right-edge glass pour column */}
-      <div
-        aria-hidden="true"
-        className="fixed right-3 top-24 bottom-24 w-3.5 z-40 pointer-events-none hidden sm:flex flex-col items-center"
-      >
-        <div className="w-full h-full rounded-full liquid-glass p-0.5 overflow-hidden">
-          <motion.div
-            style={{ height: pourHeight }}
-            className="w-full rounded-full bg-gradient-to-b from-[#F5C16C] via-[#C84B31] to-[#6B1D12] relative shadow-[0_0_20px_rgba(200,75,49,0.8)]"
-          >
-            <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3.5 h-5 rounded-full bg-[#C84B31] shadow-[0_0_18px_rgba(226,157,62,0.95)]" />
-          </motion.div>
-        </div>
-      </div>
-    </>
+    <div aria-hidden="true" className="fixed top-0 left-0 right-0 h-1.5 z-50 pointer-events-none bg-[#141413]/10">
+      <motion.div
+        style={{ width: pourWidth }}
+        className="h-full bg-gradient-to-r from-[#E8C99B] via-[#8E1F24] to-[#4A1216] shadow-[0_0_12px_rgba(142,31,36,0.6)]"
+      />
+    </div>
   );
 };
 
 /* =========================================================
-   2. POND RIPPLE — Intense 4-ring water ripples on click/tap
+   2. CLICK BURST — Delicate editorial sparkle & diamond burst
    ========================================================= */
-interface Ripple {
+interface Burst {
   id: number;
   x: number;
   y: number;
 }
 
+const BURST_ANGLES = [
+  { dx: -26, dy: -22, rot: -18, char: '✦', color: '#8E1F24', size: 'text-sm' },
+  { dx: 28, dy: -18, rot: 22, char: '✧', color: '#E8C99B', size: 'text-xs' },
+  { dx: -18, dy: 26, rot: 14, char: '•', color: '#4A1216', size: 'text-base' },
+  { dx: 24, dy: 24, rot: -20, char: '✦', color: '#8EA09B', size: 'text-xs' },
+  { dx: 0, dy: -32, rot: 0, char: '◆', color: '#8E1F24', size: 'text-[10px]' },
+];
+
 export const PondRippleLayer: React.FC = () => {
-  const [ripples, setRipples] = useState<Ripple[]>([]);
+  const [bursts, setBursts] = useState<Burst[]>([]);
   const nextId = useRef(1);
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
       const id = nextId.current++;
-      setRipples((prev) => [...prev.slice(-8), { id, x: e.clientX, y: e.clientY }]);
+      setBursts((prev) => [...prev.slice(-6), { id, x: e.clientX, y: e.clientY }]);
       setTimeout(() => {
-        setRipples((prev) => prev.filter((r) => r.id !== id));
-      }, 1450);
+        setBursts((prev) => prev.filter((b) => b.id !== id));
+      }, 650);
     };
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
     return () => window.removeEventListener('pointerdown', onPointerDown);
@@ -68,30 +57,25 @@ export const PondRippleLayer: React.FC = () => {
 
   return (
     <div aria-hidden="true" className="fixed inset-0 pointer-events-none z-[65] overflow-hidden">
-      {ripples.map((r) => (
-        <React.Fragment key={r.id}>
-          <span
-            style={{
-              left: r.x,
-              top: r.y,
-              background: 'radial-gradient(circle, rgba(226,157,62,0.38) 0%, rgba(200,75,49,0.12) 45%, transparent 72%)',
-            }}
-            className="pond-ring absolute w-40 h-40 rounded-full border-2 border-[#C84B31]/75"
-          />
-          <span
-            style={{ left: r.x, top: r.y, animationDelay: '90ms' }}
-            className="pond-ring absolute w-64 h-64 rounded-full border-2 border-[#E29D3E]/65"
-          />
-          <span
-            style={{ left: r.x, top: r.y, animationDelay: '180ms' }}
-            className="pond-ring absolute w-88 h-88 rounded-full border border-[#C84B31]/45"
-          />
-          <span
-            style={{ left: r.x, top: r.y, animationDelay: '270ms' }}
-            className="pond-ring absolute w-[28rem] h-[28rem] rounded-full border border-[#141413]/25"
-          />
-        </React.Fragment>
-      ))}
+      <AnimatePresence>
+        {bursts.map((b) => (
+          <React.Fragment key={b.id}>
+            {BURST_ANGLES.map((p, idx) => (
+              <motion.span
+                key={`${b.id}-${idx}`}
+                initial={{ opacity: 0.95, scale: 0.5, x: b.x - 4, y: b.y - 6, rotate: 0 }}
+                animate={{ opacity: 0, scale: 1.15, x: b.x + p.dx, y: b.y + p.dy, rotate: p.rot }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                style={{ color: p.color }}
+                className={`absolute leading-none select-none ${p.size}`}
+              >
+                {p.char}
+              </motion.span>
+            ))}
+          </React.Fragment>
+        ))}
+      </AnimatePresence>
     </div>
   );
 };
@@ -110,48 +94,9 @@ const FollowTextContext = createContext<FollowTextContextValue>({
 export const useFollowText = () => useContext(FollowTextContext);
 
 export const FollowTextProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [label, setLabel] = useState<string | null>(null);
-  const [visible, setVisible] = useState(false);
-  const mouseX = useMotionValue(-200);
-  const mouseY = useMotionValue(-200);
-  const springX = useSpring(mouseX, { stiffness: 360, damping: 26 });
-  const springY = useSpring(mouseY, { stiffness: 360, damping: 26 });
-
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      setVisible(true);
-      mouseX.set(e.clientX + 20);
-      mouseY.set(e.clientY + 20);
-    };
-    const onLeave = () => setVisible(false);
-    window.addEventListener('mousemove', onMove, { passive: true });
-    document.addEventListener('mouseleave', onLeave);
-    return () => {
-      window.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseleave', onLeave);
-    };
-  }, [mouseX, mouseY]);
-
-  const activeText = label || 'DISCOVER ✦';
-
   return (
-    <FollowTextContext.Provider value={{ setFollowLabel: setLabel }}>
+    <FollowTextContext.Provider value={{ setFollowLabel: () => {} }}>
       {children}
-      <AnimatePresence>
-        {visible && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: label ? 1.08 : 0.95 }}
-            exit={{ opacity: 0, scale: 0.8 }}
-            transition={{ duration: 0.14 }}
-            style={{ x: springX, y: springY }}
-            className="fixed top-0 left-0 z-[70] pointer-events-none hidden md:flex items-center gap-2 px-4 py-2 rounded-full liquid-glass-dark text-[#F7F4EE] font-mono-tech text-[11px] uppercase tracking-[0.18em] shadow-2xl"
-          >
-            <span className={`w-2 h-2 rounded-full ${label ? 'bg-[#C84B31] animate-ping' : 'bg-[#E29D3E]'}`} />
-            <span>{activeText}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </FollowTextContext.Provider>
   );
 };

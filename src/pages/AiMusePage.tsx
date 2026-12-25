@@ -71,45 +71,67 @@ export const AiMusePage: React.FC = () => {
   };
 
   return (
-    <div className="pb-24">
-      {/* DARK OBSIDIAN AI STUDIO HEADER */}
-      <section className="bg-[#141413] text-[#F7F4EE] py-12 sm:py-16 border-b border-[#F7F4EE]/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-          <div className="lg:col-span-7 space-y-4">
-            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F7F4EE]/10 text-[#E29D3E] font-mono-tech text-[10px] uppercase tracking-[0.2em]">
-              <Sparkles className="w-3.5 h-3.5" />
-              Meré Muse • AI Discovery Engine
-            </span>
-            <h1 className="font-editorial text-4xl sm:text-6xl font-semibold leading-[1.03]">
-              Tell us who you are. We’ll find the studios{' '}
-              <span className="italic text-[#E29D3E] font-normal">made for you.</span>
-            </h1>
-            <p className="text-sm text-[#F7F4EE]/70 max-w-2xl leading-relaxed">
-              Instead of endless algorithmic ads, Meré Muse matches your personality, values, and ₹ budget directly with emerging Indian makers.
-            </p>
-          </div>
-
-          <div className="lg:col-span-5 bg-[#1E1E1C] rounded-3xl p-6 border border-[#F7F4EE]/10 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-mono-tech text-[#E29D3E]">
-              <SlidersHorizontal className="w-4 h-4" />
-              HOW IT MATCHES
+    <div className="pb-24 relative min-h-screen overflow-hidden">
+      {/* UNIQUE TAB 1: OXBLOOD TARTAN PLAID (RICHER OPACITY) */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 bg-oxblood-plaid opacity-[0.26] pointer-events-none"
+        style={{
+          maskImage: 'linear-gradient(to bottom, transparent 0%, black 14%, black 92%, transparent 100%)',
+          WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 14%, black 92%, transparent 100%)',
+        }}
+      />
+      <div className="relative z-10">
+      {/* CLEAN OXBLOOD PLAID MERÉ SCOUT HEADER */}
+      <section className="max-w-[92rem] mx-auto px-2 sm:px-6 pt-6">
+        <div className="bg-oxblood-plaid text-[#F9F2E2] rounded-[2.5rem] overflow-hidden relative shadow-xl flex border border-[#4A1216]/35">
+          <div aria-hidden="true" className="absolute inset-0 bg-[#2C0B0E]/60 pointer-events-none" />
+          <div aria-hidden="true" className="hidden md:block w-7 bg-corduroy-gingham shrink-0 opacity-95" />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-oxblood-polka opacity-[0.16] pointer-events-none"
+            style={{
+              maskImage: 'radial-gradient(circle at 85% 20%, black 10%, transparent 65%)',
+              WebkitMaskImage: 'radial-gradient(circle at 85% 20%, black 10%, transparent 65%)',
+            }}
+          />
+          <div className="flex-1 max-w-7xl mx-auto px-5 sm:px-10 py-12 sm:py-16 relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div className="lg:col-span-7 space-y-4">
+              <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#F9F2E2]/12 text-[#F3D5B5] font-mono-tech text-[10px] uppercase tracking-[0.2em]">
+                <Sparkles className="w-3.5 h-3.5" />
+                Meré Scout • AI Discovery Engine
+              </span>
+              <h1 className="font-editorial text-4xl sm:text-6xl font-medium leading-[1.02]">
+                Tell us who you are. We’ll find the studios{' '}
+                <span className="italic text-[#F3D5B5] font-normal">made for you.</span>
+              </h1>
+              <p className="text-sm text-[#F9F2E2]/80 max-w-2xl leading-relaxed">
+                Instead of endless algorithmic ads, Meré Scout matches your personality, values, and ₹ budget directly with emerging independent makers.
+              </p>
             </div>
-            <p className="text-xs text-[#F7F4EE]/75 leading-relaxed">
-              1. Scores personality & craft provenance vectors across verified Indian studios.
-              <br />
-              2. Filters for honest ₹ INR value & active launch privileges.
-              <br />
-              3. Explains why each piece belongs in your life.
-            </p>
+
+            <div className="lg:col-span-5 bg-[#2A0B0E]/85 backdrop-blur-sm rounded-3xl p-6 border border-[#F9F2E2]/15 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-mono-tech text-[#F3D5B5]">
+                <SlidersHorizontal className="w-4 h-4" />
+                HOW IT MATCHES
+              </div>
+              <p className="text-xs text-[#F9F2E2]/80 leading-relaxed">
+                1. Scores personality &amp; craft provenance vectors across verified studios.
+                <br />
+                2. Filters for honest ₹ INR value &amp; active launch privileges.
+                <br />
+                3. Explains why each piece belongs in your life.
+              </p>
+            </div>
           </div>
         </div>
       </section>
 
       {/* INTERACTIVE QUIZ / CONCIERGE FORM */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 -mt-6">
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 mt-6">
         <form
           onSubmit={runDiscovery}
-          className="bg-[#FAF8F3] rounded-[2rem] border border-[#141413]/15 p-6 sm:p-8 shadow-xl space-y-6"
+          className="bg-[#F9F2E2] rounded-[2rem] border border-[#4A1216]/15 p-6 sm:p-8 shadow-xl space-y-6"
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
@@ -287,7 +309,7 @@ export const AiMusePage: React.FC = () => {
                       </h3>
                     </Link>
                     <p className="text-xs text-[#141413]/75 leading-relaxed bg-[#F7F4EE] p-3 rounded-xl border border-[#141413]/8">
-                      <strong className="text-[#141413]">Why Muse picked this:</strong> {aiReason}
+                      <strong className="text-[#141413]">Why Scout picked this:</strong> {aiReason}
                     </p>
                   </div>
                 </div>
@@ -307,6 +329,7 @@ export const AiMusePage: React.FC = () => {
           </div>
         </motion.section>
       )}
+      </div>
     </div>
   );
 };

@@ -21,8 +21,8 @@ export const ProductDetailPage: React.FC = () => {
   const [revTitle, setRevTitle] = useState('');
   const [revBody, setRevBody] = useState('');
   const [revCity, setRevCity] = useState('Bengaluru');
-  const [revAuthor, setRevAuthor] = useState('');
   const [revSubmitted, setRevSubmitted] = useState(false);
+  const [revError, setRevError] = useState<string | null>(null);
 
   const loadProduct = () => {
     setLoading(true);
@@ -40,31 +40,44 @@ export const ProductDetailPage: React.FC = () => {
     loadProduct();
   }, [id]);
 
-  const checkPincode = () => {
+  const checkPincode = async () => {
     if (!/^\d{6}$/.test(pincode.trim())) {
       setDeliveryEstimate('Enter a valid 6-digit Indian PIN code.');
       return;
     }
-    setDeliveryEstimate(`Dispatches from ${product?.origin_city} • Estimated arrival in 3–5 business days to ${pincode}.`);
+    try {
+      const info = await apiFetch<{ courierName: string; estimatedDays: string; rateInr: number }>(
+        `/api/shipping/serviceability?pincode=${pincode.trim()}`
+      );
+      setDeliveryEstimate(
+        `Serviceable via ${info.courierName} • Estimated arrival in ${info.estimatedDays} days to ${pincode} (₹${info.rateInr} or FREE over ₹1,999).`
+      );
+    } catch (e: any) {
+      setDeliveryEstimate(e.message || 'Could not verify PIN code.');
+    }
   };
 
   const submitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!product) return;
-    await apiFetch(`/api/products/${product.id}/reviews`, {
-      method: 'POST',
-      body: JSON.stringify({
-        authorName: user?.name || revAuthor || 'Meré Discoverer',
-        authorCity: revCity,
-        rating: revRating,
-        title: revTitle,
-        body: revBody,
-      }),
-    });
-    setRevTitle('');
-    setRevBody('');
-    setRevSubmitted(true);
-    loadProduct();
+    setRevError(null);
+    try {
+      await apiFetch(`/api/products/${product.id}/reviews`, {
+        method: 'POST',
+        body: JSON.stringify({
+          authorCity: revCity,
+          rating: revRating,
+          title: revTitle,
+          body: revBody,
+        }),
+      });
+      setRevTitle('');
+      setRevBody('');
+      setRevSubmitted(true);
+      loadProduct();
+    } catch (err: any) {
+      setRevError(err.message || 'Sign in as a verified buyer to submit a review.');
+    }
   };
 
   if (loading) return <div className="max-w-7xl mx-auto p-10 text-center text-sm">Loading object...</div>;
@@ -85,6 +98,7 @@ export const ProductDetailPage: React.FC = () => {
             palette={product.art_theme?.palette}
             badge={product.art_theme?.badge}
             originCity={product.origin_city}
+            imageUrl={product.image_url}
             className="aspect-square rounded-[2rem] border border-[#141413]/12"
           />
           <div className="p-5 rounded-2xl bg-[#FAF8F3] border border-[#141413]/10 space-y-2">
@@ -222,15 +236,9 @@ export const ProductDetailPage: React.FC = () => {
           onSubmit={submitReview}
           className="lg:col-span-5 p-6 rounded-3xl bg-[#FAF8F3] border border-[#141413]/12 space-y-3 h-fit"
         >
-          <h3 className="font-editorial text-2xl font-semibold">Leave a Review</h3>
+          <h3 className="font-editorial text-2xl font-semibold">Leave a Verified Review</h3>
           {!user && (
-            <input
-              required
-              value={revAuthor}
-              onChange={(e) => setRevAuthor(e.target.value)}
-              placeholder="Your name"
-              className="w-full px-3.5 py-2 rounded-xl bg-[#F7F4EE] border border-[#141413]/15 text-xs"
-            />
+            <p className="text-xs text-[#C84B31]">Sign in required — only verified buyers can publish reviews.</p>
           )}
           <div className="grid grid-cols-2 gap-2">
             <input
@@ -272,7 +280,8 @@ export const ProductDetailPage: React.FC = () => {
           >
             Publish Review
           </button>
-          {revSubmitted && <p className="text-xs text-[#4E6E58]">Thank you! Your review is live.</p>}
+          {revError && <p className="text-xs text-[#C84B31]">{revError}</p>}
+          {revSubmitted && <p className="text-xs text-[#4E6E58]">Thank you! Your verified review is live.</p>}
         </form>
       </section>
     </div>

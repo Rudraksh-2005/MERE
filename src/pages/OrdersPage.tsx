@@ -2,27 +2,39 @@ import React, { useEffect, useState } from 'react';
 import { Package, Truck, RotateCcw, Search, CheckCircle2 } from 'lucide-react';
 import { apiFetch, formatINR } from '../lib/api';
 import { Order } from '../types';
+import { useApp } from '../context/AppContext';
 
 const STAGES = ['Confirmed', 'Crafted & Packed', 'Shipped', 'Out for Delivery', 'Delivered'];
 
 export const OrdersPage: React.FC = () => {
+  const { user, setAuthModalOpen } = useApp();
   const [orders, setOrders] = useState<Order[]>([]);
   const [lookupNumber, setLookupNumber] = useState('');
+  const [lookupEmail, setLookupEmail] = useState('');
+  const [authRequiredMsg, setAuthRequiredMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [returningId, setReturningId] = useState<string | null>(null);
   const [returnReason, setReturnReason] = useState('Sizing / Finish did not match expectation');
 
-  const fetchOrders = (orderNumber?: string) => {
+  const fetchOrders = (orderNumber?: string, email?: string) => {
     setLoading(true);
-    const qs = orderNumber ? `?orderNumber=${encodeURIComponent(orderNumber)}` : '';
+    setAuthRequiredMsg(null);
+    const params = new URLSearchParams();
+    if (orderNumber) params.set('orderNumber', orderNumber);
+    if (email) params.set('email', email);
+    const qs = params.toString() ? `?${params.toString()}` : '';
     apiFetch<{ orders: Order[] }>(`/api/orders${qs}`)
       .then((res) => setOrders(res.orders))
+      .catch((err) => {
+        setOrders([]);
+        setAuthRequiredMsg(err.message || 'Sign in to view your orders.');
+      })
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     fetchOrders();
-  }, []);
+  }, [user]);
 
   const submitReturn = async (orderId: string) => {
     await apiFetch(`/api/orders/${orderId}/return`, {
@@ -34,8 +46,18 @@ export const OrdersPage: React.FC = () => {
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-8 pb-24 space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div className="relative min-h-[80vh] overflow-hidden">
+      {/* UNIQUE TAB 2: SAGE STRIPES & HEARTS (RICHER OPACITY) */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 bg-sage-hearts opacity-[0.30] pointer-events-none"
+        style={{
+          maskImage: 'radial-gradient(ellipse 96% 92% at 50% 42%, black 35%, transparent 100%)',
+          WebkitMaskImage: 'radial-gradient(ellipse 96% 92% at 50% 42%, black 35%, transparent 100%)',
+        }}
+      />
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-8 pb-24 space-y-8 relative z-10">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 bg-sage-hearts p-6 rounded-3xl border border-[#141413]/15 shadow-sm">
         <div>
           <span className="font-mono-tech text-[10px] uppercase tracking-[0.18em] text-[#C84B31]">
             Logistics & Care
@@ -43,18 +65,26 @@ export const OrdersPage: React.FC = () => {
           <h1 className="font-editorial text-4xl font-semibold">Orders, Tracking & Returns</h1>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#141413]/45" />
             <input
               value={lookupNumber}
               onChange={(e) => setLookupNumber(e.target.value)}
-              placeholder="Lookup MERE-2026-..."
+              placeholder="Order MERE-2026-..."
               className="pl-8 pr-3 py-2 rounded-xl bg-[#FAF8F3] border border-[#141413]/15 text-xs font-mono-tech"
             />
           </div>
+          {!user && (
+            <input
+              value={lookupEmail}
+              onChange={(e) => setLookupEmail(e.target.value)}
+              placeholder="Order email"
+              className="px-3 py-2 rounded-xl bg-[#FAF8F3] border border-[#141413]/15 text-xs"
+            />
+          )}
           <button
-            onClick={() => fetchOrders(lookupNumber)}
+            onClick={() => fetchOrders(lookupNumber, lookupEmail)}
             className="px-4 py-2 rounded-xl bg-[#141413] text-[#F7F4EE] text-xs font-medium cursor-pointer"
           >
             Track
@@ -64,6 +94,17 @@ export const OrdersPage: React.FC = () => {
 
       {loading ? (
         <p className="text-sm text-[#141413]/60">Loading orders...</p>
+      ) : authRequiredMsg ? (
+        <div className="p-10 rounded-3xl bg-[#FAF8F3] border border-[#141413]/10 text-center space-y-3">
+          <p className="font-editorial text-2xl">Your orders are private</p>
+          <p className="text-xs text-[#141413]/65">{authRequiredMsg}</p>
+          <button
+            onClick={() => setAuthModalOpen(true)}
+            className="px-5 py-2.5 rounded-full bg-[#141413] text-[#F7F4EE] text-xs font-medium cursor-pointer"
+          >
+            Sign In to View Orders
+          </button>
+        </div>
       ) : orders.length === 0 ? (
         <div className="p-10 rounded-3xl bg-[#FAF8F3] border border-[#141413]/10 text-center">
           <p className="font-editorial text-2xl">No orders found</p>
@@ -168,6 +209,7 @@ export const OrdersPage: React.FC = () => {
           })}
         </div>
       )}
+      </div>
     </div>
   );
 };
