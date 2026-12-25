@@ -10,7 +10,11 @@
     "dev:client": "vite",
     "build": "vite build",
     "start": "tsx server/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "backup": "tsx scripts/backup.ts",
+    "restore": "tsx scripts/restore.ts",
+    "migrate:pg": "tsx scripts/migrate-sqlite-to-postgres.ts",
+    "test:verify": "node scripts/verify-all.mjs"
   },
   "dependencies": {
     "@types/multer": "^2.3.0",

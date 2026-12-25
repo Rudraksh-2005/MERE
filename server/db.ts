@@ -229,5 +229,100 @@ export async function initSchema() {
       FOREIGN KEY (collection_id) REFERENCES collections(id),
       FOREIGN KEY (product_id) REFERENCES products(id)
     );
+
+    CREATE TABLE IF NOT EXISTS commission_policies (
+      id TEXT PRIMARY KEY,
+      category TEXT UNIQUE NOT NULL,
+      rate_percent REAL NOT NULL,
+      intro_rate_percent REAL NOT NULL,
+      active INTEGER DEFAULT 1,
+      notes TEXT DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY,
+      actor_id TEXT,
+      actor_role TEXT,
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL,
+      target_id TEXT,
+      metadata TEXT DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS analytics_events (
+      id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL,
+      entity_id TEXT,
+      session_hash TEXT,
+      metadata TEXT DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS wishlist_items (
+      user_id TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, product_id),
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (product_id) REFERENCES products(id)
+    );
   `);
+
+  // Safe idempotent column additions (preserves existing data on upgrades)
+  const addColumnSafe = async (table: string, colDef: string) => {
+    try {
+      if (dbDriver === 'postgres') {
+        await execDDL(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${colDef};`);
+      } else {
+        await execDDL(`ALTER TABLE ${table} ADD COLUMN ${colDef};`);
+      }
+    } catch {
+      // column already exists in SQLite
+    }
+  };
+
+  await addColumnSafe('orders', 'idempotency_key TEXT');
+  await addColumnSafe('orders', 'commission_rate REAL DEFAULT 10');
+  await addColumnSafe('orders', 'commission_inr INTEGER DEFAULT 0');
+  await addColumnSafe('orders', 'gateway_fee_inr INTEGER DEFAULT 0');
+  await addColumnSafe('orders', 'seller_earnings_inr INTEGER DEFAULT 0');
+  await addColumnSafe('orders', 'is_simulated_payment INTEGER DEFAULT 0');
+  await addColumnSafe('orders', 'is_simulated_tracking INTEGER DEFAULT 0');
+
+  await addColumnSafe('order_items', 'commission_rate REAL DEFAULT 10');
+  await addColumnSafe('order_items', 'commission_inr INTEGER DEFAULT 0');
+  await addColumnSafe('order_items', 'seller_earnings_inr INTEGER DEFAULT 0');
+
+  // Performance indexes
+  await execDDL(`CREATE INDEX IF NOT EXISTS idx_products_brand ON products(brand_id);`);
+  await execDDL(`CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);`);
+  await execDDL(`CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);`);
+  await execDDL(`CREATE INDEX IF NOT EXISTS idx_order_items_brand ON order_items(brand_id);`);
+  await execDDL(`CREATE INDEX IF NOT EXISTS idx_orders_email ON orders(customer_email);`);
+  await execDDL(`CREATE INDEX IF NOT EXISTS idx_orders_idempotency ON orders(idempotency_key);`);
+  await execDDL(`CREATE INDEX IF NOT EXISTS idx_brand_events_brand ON brand_events(brand_id);`);
+  await execDDL(`CREATE INDEX IF NOT EXISTS idx_analytics_events_type ON analytics_events(event_type);`);
+
+  // Seed default commission policy rows (10% standard, 5% intro rate) if empty
+  const existingPolicies = await queryOne<{ cnt: number }>('SELECT COUNT(*) as cnt FROM commission_policies');
+  if (!existingPolicies || Number(existingPolicies.cnt) === 0) {
+    const now = new Date().toISOString();
+    const defaults: Array<[string, string, number, number, string]> = [
+      ['pol_default', 'Default', 10, 5, 'Standard MERÉ commission on net product subtotal (excludes shipping & refunded orders).'],
+      ['pol_home', 'Home & Living', 10, 5, 'Ceramics, stoneware, and living objects.'],
+      ['pol_apparel', 'Apparel & Textile', 12, 6, 'Handloom, Ahimsa silk, and independent workwear.'],
+      ['pol_skincare', 'Botanical Skincare', 10, 5, 'Small-batch skincare & wellness.'],
+      ['pol_tech', 'Craft Tech', 8, 4, 'Hardware & studio instruments.'],
+      ['pol_pantry', 'Artisanal Pantry', 10, 5, 'Micro-season honey, spices & pantry goods.'],
+    ];
+    for (const [id, category, rate, intro, notes] of defaults) {
+      await execute(
+        `INSERT INTO commission_policies (id, category, rate_percent, intro_rate_percent, active, notes, updated_at)
+         VALUES (?, ?, ?, ?, 1, ?, ?)`,
+        [id, category, rate, intro, notes, now]
+      );
+    }
+  }
 }

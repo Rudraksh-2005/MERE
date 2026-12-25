@@ -20,6 +20,7 @@ export const CheckoutPage: React.FC = () => {
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<any>(null);
+  const [idempotencyKey] = useState(() => `chk_${Math.random().toString(36).slice(2)}_${Date.now()}`);
 
   const subtotal = cart.reduce((s, i) => s + i.product.price_inr * i.quantity, 0);
   const discount = Math.round((subtotal * promoDiscountPercent) / 100);
@@ -46,6 +47,7 @@ export const CheckoutPage: React.FC = () => {
 
       const res = await apiFetch<{ order: any }>('/api/orders', {
         method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({
           items: cart.map((i) => ({ productId: i.product.id, variant: i.variant, quantity: i.quantity })),
           customerName,
@@ -55,6 +57,7 @@ export const CheckoutPage: React.FC = () => {
           paymentMethod,
           ...rzpData,
           promoCode: promoCode || undefined,
+          idempotencyKey,
         }),
       });
       setConfirmedOrder(res.order);
@@ -94,6 +97,12 @@ export const CheckoutPage: React.FC = () => {
             <span className="text-[#141413]/60">Tracking ID</span>
             <span className="font-mono-tech text-[#C84B31]">{confirmedOrder.tracking_id}</span>
           </div>
+          {(confirmedOrder.is_simulated_payment || confirmedOrder.is_simulated_tracking) && (
+            <p className="text-[11px] text-[#8E1F24] bg-[#8E1F24]/10 p-2 rounded-lg mt-2">
+              {confirmedOrder.is_simulated_payment ? 'Sandbox payment mode. ' : ''}
+              {confirmedOrder.is_simulated_tracking ? 'Manual / sandbox shipment tracking.' : ''}
+            </p>
+          )}
         </div>
         <div className="flex justify-center gap-3">
           <button

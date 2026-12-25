@@ -13,16 +13,52 @@ import { z } from 'zod';
 import { initSchema, queryAll, queryOne, execute, dbDriver } from './db';
 import { seedDatabase } from './seed';
 import { discoverForShopper, generateSellerInsights } from './aiEngine';
-import { createPaymentOrder, verifyRazorpaySignature } from './services/payments';
+import { createPaymentOrder, verifyRazorpaySignature, verifyWebhookSignature, isRazorpayConfigured } from './services/payments';
 import { checkServiceability, trackShipment } from './services/shipping';
+import { uploadProductImage } from './services/storage';
 
 const PORT = Number(process.env.PORT || 3001);
-const JWT_SECRET = process.env.JWT_SECRET || 'mere_indie_marketplace_dev_secret_2026';
+const JWT_SECRET = process.env.JWT_SECRET?.trim() || 'mere_indie_marketplace_dev_secret_2026';
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET?.trim()) {
+  console.error('FATAL: JWT_SECRET environment variable must be set in production.');
+  process.exit(1);
+}
+
+async function logAudit(actor: AuthUser | undefined, action: string, targetType: string, targetId: string | null, metadata: Record<string, any> = {}) {
+  try {
+    await execute(
+      `INSERT INTO audit_logs (id, actor_id, actor_role, action, target_type, target_id, metadata, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [`aud_${crypto.randomBytes(5).toString('hex')}`, actor?.id || null, actor?.role || 'system', action, targetType, targetId, JSON.stringify(metadata), new Date().toISOString()]
+    );
+  } catch {
+    // non-blocking audit log
+  }
+}
 
 const app = express();
-app.use(cors());
+const allowedOrigins = process.env.CORS_ORIGIN?.split(',').map((s) => s.trim()).filter(Boolean) || [];
+app.use(
+  cors({
+    origin: (origin, cb) => {
+      if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin) || process.env.NODE_ENV !== 'production') {
+        cb(null, true);
+      } else {
+        cb(new Error('Not allowed by CORS'));
+      }
+    },
+    credentials: true,
+  })
+);
 app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
-app.use(express.json({ limit: '2mb' }));
+app.use(
+  express.json({
+    limit: '2mb',
+    verify: (req: any, _res, buf) => {
+      req.rawBody = buf.toString('utf8');
+    },
+  })
+);
 
 // Rate limiting
 const authLimiter = rateLimit({
@@ -153,13 +189,68 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, platform: 'MERÉ', dbDriver, timestamp: new Date().toISOString() });
 });
 
-// ---------------- UPLOAD ----------------
-app.post('/api/upload', requireAuth, upload.single('image'), (req, res) => {
+// ---------------- UPLOAD (CLOUDINARY OR LOCAL FALLBACK) ----------------
+app.post('/api/upload', requireAuth, upload.single('image'), async (req, res) => {
   if (!req.file) {
     res.status(400).json({ error: 'No image file provided' });
     return;
   }
-  res.status(201).json({ imageUrl: `/uploads/${req.file.filename}` });
+  try {
+    const result = await uploadProductImage(req.file.path, req.file.originalname);
+    res.status(201).json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Image upload failed' });
+  }
+});
+
+// ---------------- PUBLIC COMMISSION POLICIES (TRANSPARENCY) ----------------
+app.get('/api/commission-policies', async (_req, res) => {
+  const policies = await queryAll('SELECT * FROM commission_policies ORDER BY category ASC');
+  res.json({ policies });
+});
+
+// ---------------- PRIVACY-SAFE ANALYTICS EVENTS ----------------
+app.post('/api/events', async (req, res) => {
+  const allowed = ['product_view', 'add_to_cart', 'checkout_start', 'brand_share'];
+  const eventType = String(req.body?.eventType || '');
+  if (!allowed.includes(eventType)) {
+    res.status(400).json({ error: 'Invalid event type' });
+    return;
+  }
+  const entityId = req.body?.entityId ? String(req.body.entityId) : null;
+  await execute(
+    `INSERT INTO analytics_events (id, event_type, entity_id, session_hash, metadata, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [`ev_${crypto.randomBytes(5).toString('hex')}`, eventType, entityId, null, JSON.stringify({}), new Date().toISOString()]
+  );
+  res.status(201).json({ ok: true });
+});
+
+// ---------------- WISHLIST ----------------
+app.get('/api/wishlist', requireAuth, async (req: AuthedRequest, res) => {
+  const rows = await queryAll<{ product_id: string }>('SELECT product_id FROM wishlist_items WHERE user_id = ?', [
+    req.user!.id,
+  ]);
+  res.json({ productIds: rows.map((r) => r.product_id) });
+});
+
+app.post('/api/wishlist/:productId', requireAuth, async (req: AuthedRequest, res) => {
+  const productId = String(req.params.productId);
+  const exists = await queryOne('SELECT 1 FROM wishlist_items WHERE user_id = ? AND product_id = ?', [
+    req.user!.id,
+    productId,
+  ]);
+  if (exists) {
+    await execute('DELETE FROM wishlist_items WHERE user_id = ? AND product_id = ?', [req.user!.id, productId]);
+    res.json({ saved: false });
+  } else {
+    await execute('INSERT INTO wishlist_items (user_id, product_id, created_at) VALUES (?, ?, ?)', [
+      req.user!.id,
+      productId,
+      new Date().toISOString(),
+    ]);
+    res.json({ saved: true });
+  }
 });
 
 // ---------------- AUTH (ZOD VALIDATED, NO DEMO BACKDOOR) ----------------
@@ -549,6 +640,27 @@ app.post('/api/payments/razorpay/order', async (req, res) => {
   res.json(rzp);
 });
 
+app.post('/api/payments/razorpay/webhook', async (req: any, res) => {
+  const signature = String(req.headers['x-razorpay-signature'] || '');
+  const rawBody = typeof req.rawBody === 'string' ? req.rawBody : JSON.stringify(req.body || {});
+  if (!verifyWebhookSignature(rawBody, signature)) {
+    res.status(400).json({ error: 'Invalid webhook signature' });
+    return;
+  }
+  const event = String(req.body?.event || '');
+  const paymentEntity = req.body?.payload?.payment?.entity;
+  if (event === 'payment.captured' && paymentEntity?.order_id) {
+    await execute(
+      "UPDATE orders SET payment_status = 'Paid', razorpay_payment_id = ? WHERE razorpay_order_id = ? AND payment_status != 'Paid'",
+      [paymentEntity.id, paymentEntity.order_id]
+    );
+    await logAudit(undefined, 'webhook_payment_captured', 'order', paymentEntity.order_id, {
+      paymentId: paymentEntity.id,
+    });
+  }
+  res.json({ ok: true });
+});
+
 // ---------------- PROMO & ORDERS (ATOMIC STOCK + PRIVACY) ----------------
 app.post('/api/promo/validate', async (req, res) => {
   const code = String(req.body?.code || '').trim().toUpperCase();
@@ -580,6 +692,7 @@ const orderSchema = z.object({
   razorpayPaymentId: z.string().optional(),
   razorpaySignature: z.string().optional(),
   promoCode: z.string().optional(),
+  idempotencyKey: z.string().max(120).optional(),
 });
 
 app.post('/api/orders', optionalAuth, async (req: AuthedRequest, res) => {
@@ -591,8 +704,35 @@ app.post('/api/orders', optionalAuth, async (req: AuthedRequest, res) => {
   const { items, customerName, customerEmail, customerPhone, shippingAddress, paymentMethod, razorpayOrderId, razorpayPaymentId, razorpaySignature, promoCode } =
     parsed.data;
 
+  // Idempotency guard: prevent duplicate orders on retry / double-click
+  const idempotencyKey = String(req.headers['idempotency-key'] || parsed.data.idempotencyKey || '').trim() || null;
+  if (idempotencyKey) {
+    const existingOrder = await queryOne<any>('SELECT * FROM orders WHERE idempotency_key = ?', [idempotencyKey]);
+    if (existingOrder) {
+      res.status(200).json({ order: existingOrder, idempotentReplay: true });
+      return;
+    }
+  }
+
+  // Prevent duplicate Razorpay payment reuse
+  if (razorpayPaymentId) {
+    const dupPay = await queryOne('SELECT id FROM orders WHERE razorpay_payment_id = ?', [razorpayPaymentId]);
+    if (dupPay) {
+      res.status(409).json({ error: 'This payment reference has already been used for another order.' });
+      return;
+    }
+  }
+
   // Verify Razorpay signature for prepaid orders
   if (paymentMethod !== 'COD') {
+    if (
+      process.env.NODE_ENV === 'production' &&
+      !isRazorpayConfigured() &&
+      process.env.ALLOW_SANDBOX_PAYMENTS !== 'true'
+    ) {
+      res.status(503).json({ error: 'Prepaid payments are not configured yet. Please select Cash on Delivery.' });
+      return;
+    }
     if (!razorpayOrderId || !razorpayPaymentId || !verifyRazorpaySignature(razorpayOrderId, razorpayPaymentId, razorpaySignature || '')) {
       res.status(400).json({ error: 'Payment verification failed.' });
       return;
@@ -642,10 +782,43 @@ app.post('/api/orders', optionalAuth, async (req: AuthedRequest, res) => {
 
   const shipInfo = await checkServiceability('302029', shippingAddress.pincode);
   const shippingInr = subtotal >= 1999 ? 0 : shipInfo.rateInr;
-  const totalInr = Math.max(0, subtotal - discountInr + shippingInr);
+  const netProductSubtotal = Math.max(0, subtotal - discountInr);
+  const totalInr = netProductSubtotal + shippingInr;
+
+  // Commission policy lookup (default 10% on net product subtotal after discounts, excluding shipping)
+  const policyRows = await queryAll<any>('SELECT category, rate_percent FROM commission_policies WHERE active = 1');
+  const rateByCategory = new Map<string, number>();
+  for (const pr of policyRows) rateByCategory.set(pr.category, Number(pr.rate_percent));
+  const defaultRate = rateByCategory.get('Default') ?? 10;
+
+  let totalCommissionInr = 0;
+  let totalSellerEarningsInr = 0;
+  const discountRatio = subtotal > 0 ? netProductSubtotal / subtotal : 1;
+
+  for (const ri of resolvedItems) {
+    const lineGross = Number(ri.prod.price_inr) * ri.qty;
+    const lineNet = Math.round(lineGross * discountRatio);
+    const rate = rateByCategory.get(ri.prod.category) ?? defaultRate;
+    const lineComm = Math.round((lineNet * rate) / 100);
+    ri.commissionRate = rate;
+    ri.commissionInr = lineComm;
+    ri.sellerEarningsInr = Math.max(0, lineNet - lineComm);
+    totalCommissionInr += lineComm;
+    totalSellerEarningsInr += ri.sellerEarningsInr;
+  }
+
+  const effectiveCommissionRate = netProductSubtotal > 0 ? Number(((totalCommissionInr / netProductSubtotal) * 100).toFixed(2)) : defaultRate;
+  const gatewayFeeInr = paymentMethod === 'COD' ? 0 : Math.round(totalInr * 0.02);
+  const isSimulatedPayment = paymentMethod !== 'COD' && !isRazorpayConfigured() ? 1 : 0;
+  const isSimulatedTracking = shipInfo.provider !== 'shiprocket_live' ? 1 : 0;
+
   const orderId = `ord_${crypto.randomBytes(5).toString('hex')}`;
   const orderNumber = `MERE-2026-${Math.floor(1000 + Math.random() * 9000)}`;
-  const trackingId = `SRK${Math.floor(1000000 + Math.random() * 9000000)}`;
+  // Honest tracking ID: never fake a live carrier AWB in production
+  const trackingId =
+    process.env.NODE_ENV === 'production' && isSimulatedTracking
+      ? 'PENDING_AWB'
+      : `SRK${Math.floor(1000000 + Math.random() * 9000000)}`;
   const now = new Date().toISOString();
 
   await execute(
@@ -653,30 +826,30 @@ app.post('/api/orders', optionalAuth, async (req: AuthedRequest, res) => {
       id, order_number, user_id, customer_name, customer_email, customer_phone,
       shipping_address, payment_method, payment_status, razorpay_order_id, razorpay_payment_id,
       promo_code, discount_inr, shipping_inr, total_inr, status, refund_status, refund_amount_inr,
-      tracking_partner, tracking_id, return_reason, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', 0, ?, ?, NULL, ?)`,
+      tracking_partner, tracking_id, return_reason, idempotency_key,
+      commission_rate, commission_inr, gateway_fee_inr, seller_earnings_inr,
+      is_simulated_payment, is_simulated_tracking, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', 0, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       orderId, orderNumber, req.user?.id || null, customerName, customerEmail.toLowerCase(), customerPhone,
       JSON.stringify(shippingAddress), paymentMethod, paymentMethod === 'COD' ? 'Pay on Delivery' : 'Paid',
       razorpayOrderId || null, razorpayPaymentId || null, appliedPromo, discountInr, shippingInr, totalInr,
-      'Confirmed', shipInfo.courierName, trackingId, now
+      'Confirmed', shipInfo.courierName, trackingId, idempotencyKey,
+      effectiveCommissionRate, totalCommissionInr, gatewayFeeInr, totalSellerEarningsInr,
+      isSimulatedPayment, isSimulatedTracking, now
     ]
   );
 
   for (const ri of resolvedItems) {
     await execute(
-      `INSERT INTO order_items (id, order_id, product_id, brand_id, product_name, brand_name, variant, quantity, unit_price_inr, item_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed')`,
+      `INSERT INTO order_items (
+        id, order_id, product_id, brand_id, product_name, brand_name, variant,
+        quantity, unit_price_inr, item_status, commission_rate, commission_inr, seller_earnings_inr
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed', ?, ?, ?)`,
       [
         `oi_${crypto.randomBytes(5).toString('hex')}`,
-        orderId,
-        ri.prod.id,
-        ri.prod.brand_id,
-        ri.prod.name,
-        ri.prod.brand_name,
-        ri.variant,
-        ri.qty,
-        ri.prod.price_inr,
+        orderId, ri.prod.id, ri.prod.brand_id, ri.prod.name, ri.prod.brand_name,
+        ri.variant, ri.qty, ri.prod.price_inr, ri.commissionRate, ri.commissionInr, ri.sellerEarningsInr
       ]
     );
   }
@@ -688,6 +861,9 @@ app.post('/api/orders', optionalAuth, async (req: AuthedRequest, res) => {
       total_inr: totalInr,
       discount_inr: discountInr,
       shipping_inr: shippingInr,
+      commission_inr: totalCommissionInr,
+      is_simulated_payment: Boolean(isSimulatedPayment),
+      is_simulated_tracking: Boolean(isSimulatedTracking),
       status: 'Confirmed',
       tracking_partner: shipInfo.courierName,
       tracking_id: trackingId,
@@ -1012,38 +1188,131 @@ app.post('/api/seller/campaigns', requireAuth, async (req: AuthedRequest, res) =
   res.status(201).json({ id });
 });
 
-// ---------------- ADMIN MODERATION & REFUNDS ----------------
+// ---------------- ADMIN MODERATION, REVENUE & BACKUP EXPORT ----------------
 app.get('/api/admin/overview', requireAuth, requireRole('admin'), async (_req, res) => {
-  const brands = (await queryAll<any>('SELECT * FROM brands ORDER BY created_at DESC')).map(parseBrand);
-  const orders = await queryAll<any>('SELECT * FROM orders ORDER BY created_at DESC LIMIT 50');
+  const brandRows = await queryAll<any>('SELECT * FROM brands ORDER BY created_at DESC');
+  const brands = brandRows.map(parseBrand);
+  const orders = await queryAll<any>('SELECT * FROM orders ORDER BY created_at DESC LIMIT 100');
+  const commissionPolicies = await queryAll<any>('SELECT * FROM commission_policies ORDER BY category ASC');
+  const auditLogs = await queryAll<any>('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 40');
+  const prodCountRow = await queryOne<{ cnt: number }>('SELECT COUNT(*) as cnt FROM products');
+
+  // True SQL aggregation across ALL orders (never capped by LIMIT 100)
+  const totalsRow = await queryOne<{
+    completed_orders: number;
+    gmv: number;
+    comm: number;
+    seller_earn: number;
+    gw_fees: number;
+  }>(
+    `SELECT COUNT(*) as completed_orders,
+            COALESCE(SUM(total_inr), 0) as gmv,
+            COALESCE(SUM(commission_inr), 0) as comm,
+            COALESCE(SUM(seller_earnings_inr), 0) as seller_earn,
+            COALESCE(SUM(gateway_fee_inr), 0) as gw_fees
+     FROM orders
+     WHERE status != 'Returned' AND refund_status != 'refunded'`
+  );
+  const refundsRow = await queryOne<{ refunds: number }>(
+    `SELECT COALESCE(SUM(refund_amount_inr), 0) as refunds FROM orders WHERE refund_status = 'refunded'`
+  );
+
+  const gmvInr = Number(totalsRow?.gmv || 0);
+  const platformCommissionInr = Number(totalsRow?.comm || 0);
+  const sellerEarningsInr = Number(totalsRow?.seller_earn || 0);
+  const gatewayFeesInr = Number(totalsRow?.gw_fees || 0);
+  const refundsInr = Number(refundsRow?.refunds || 0);
+
   res.json({
     brands,
     orders: orders.map((o) => ({ ...o, shipping_address: JSON.parse(o.shipping_address || '{}') })),
+    commissionPolicies,
+    auditLogs,
+    revenueMetrics: {
+      totalSellers: brands.length,
+      verifiedSellers: brands.filter((b) => b.verification_status === 'verified').length,
+      totalProducts: Number(prodCountRow?.cnt || 0),
+      completedOrders: Number(totalsRow?.completed_orders || 0),
+      gmvInr,
+      platformCommissionInr,
+      sellerEarningsInr,
+      gatewayFeesInr,
+      refundsInr,
+      netPlatformRevenueInr: Math.max(0, platformCommissionInr - gatewayFeesInr),
+    },
   });
 });
 
-app.patch('/api/admin/brands/:id/verify', requireAuth, requireRole('admin'), async (req, res) => {
+app.patch('/api/admin/brands/:id/verify', requireAuth, requireRole('admin'), async (req: AuthedRequest, res) => {
   const status = String(req.body?.verificationStatus || '');
   if (!['pending', 'verified', 'rejected'].includes(status)) {
     res.status(400).json({ error: 'Invalid verification status' });
     return;
   }
   await execute('UPDATE brands SET verification_status = ? WHERE id = ?', [status, String(req.params.id)]);
+  await logAudit(req.user, 'brand_verification_updated', 'brand', String(req.params.id), { status });
   res.json({ ok: true, verification_status: status });
 });
 
-app.patch('/api/admin/orders/:id/refund', requireAuth, requireRole('admin'), async (req, res) => {
+app.patch('/api/admin/orders/:id/refund', requireAuth, requireRole('admin'), async (req: AuthedRequest, res) => {
   const orderId = String(req.params.id);
   const ord = await queryOne<any>('SELECT * FROM orders WHERE id = ?', [orderId]);
   if (!ord) {
     res.status(404).json({ error: 'Order not found' });
     return;
   }
+  if (ord.refund_status === 'refunded') {
+    res.status(409).json({ error: 'Order has already been refunded.' });
+    return;
+  }
+  // Restore stock for refunded order items
+  const items = await queryAll<{ product_id: string; quantity: number }>(
+    'SELECT product_id, quantity FROM order_items WHERE order_id = ?',
+    [orderId]
+  );
+  for (const item of items) {
+    await execute('UPDATE products SET stock = stock + ? WHERE id = ?', [Number(item.quantity), item.product_id]);
+  }
   await execute("UPDATE orders SET status = 'Returned', refund_status = 'refunded', refund_amount_inr = ? WHERE id = ?", [
     ord.total_inr,
     orderId,
   ]);
+  await logAudit(req.user, 'order_refunded', 'order', orderId, { amountInr: ord.total_inr, stockRestored: items.length });
   res.json({ ok: true, refund_status: 'refunded', refund_amount_inr: ord.total_inr });
+});
+
+app.patch('/api/admin/commission/:id', requireAuth, requireRole('admin'), async (req: AuthedRequest, res) => {
+  const rate = Number(req.body?.ratePercent);
+  const introRate = Number(req.body?.introRatePercent);
+  if (Number.isNaN(rate) || rate < 0 || rate > 50) {
+    res.status(400).json({ error: 'Commission rate must be between 0% and 50%.' });
+    return;
+  }
+  await execute(
+    'UPDATE commission_policies SET rate_percent = ?, intro_rate_percent = ?, updated_at = ? WHERE id = ?',
+    [rate, Number.isNaN(introRate) ? rate : introRate, new Date().toISOString(), String(req.params.id)]
+  );
+  await logAudit(req.user, 'commission_policy_updated', 'commission_policy', String(req.params.id), { rate, introRate });
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/export', requireAuth, requireRole('admin'), async (req: AuthedRequest, res) => {
+  const tables = ['users', 'brands', 'products', 'reviews', 'campaigns', 'orders', 'order_items', 'commission_policies', 'collections', 'collection_items', 'audit_logs'];
+  const dump: Record<string, any[]> = {};
+  for (const t of tables) {
+    const rows = await queryAll(`SELECT * FROM ${t}`);
+    // Never export password hashes in JSON backup API downloads
+    dump[t] = t === 'users' ? rows.map(({ password_hash: _ph, ...rest }: any) => rest) : rows;
+  }
+  await logAudit(req.user, 'backup_exported', 'database', dbDriver, { tables: tables.length });
+  res.setHeader('Content-Disposition', `attachment; filename="mere-backup-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.json({
+    platform: 'MERÉ',
+    version: '1.0',
+    driver: dbDriver,
+    exportedAt: new Date().toISOString(),
+    data: dump,
+  });
 });
 
 // Serve built frontend in production

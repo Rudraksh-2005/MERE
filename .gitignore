@@ -4,11 +4,12 @@ node_modules/
 # Build output
 dist/
 
-# Local SQLite database & uploads
+# Local SQLite database, uploads & backups
 data/*.sqlite
 data/*.sqlite-wal
 data/*.sqlite-shm
 uploads/
+backups/
 
 # Environment variables
 .env

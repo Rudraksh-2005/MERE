@@ -54,12 +54,27 @@ export function verifyRazorpaySignature(
   razorpaySignature: string
 ): boolean {
   if (!isRazorpayConfigured()) {
-    // In sandbox mode, require non-empty paymentId and orderId
+    // Sandbox mode: never allow empty IDs, always marked as simulated by caller
     return Boolean(razorpayOrderId && razorpayPaymentId);
   }
   const expected = crypto
     .createHmac('sha256', RAZORPAY_KEY_SECRET!)
     .update(`${razorpayOrderId}|${razorpayPaymentId}`)
     .digest('hex');
-  return expected === razorpaySignature;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(razorpaySignature, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+export function verifyWebhookSignature(rawBody: string, signatureHeader: string): boolean {
+  const secret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
+  if (!secret || !signatureHeader) return false;
+  const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  try {
+    return crypto.timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(signatureHeader, 'utf8'));
+  } catch {
+    return false;
+  }
 }
