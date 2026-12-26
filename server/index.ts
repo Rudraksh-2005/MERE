@@ -114,7 +114,11 @@ interface AuthedRequest extends Request {
 }
 
 function signToken(user: AuthUser) {
-  return jwt.sign(user, JWT_SECRET, { expiresIn: '7d' });
+  return jwt.sign(
+    { id: user.id, email: user.email, name: user.name, role: user.role },
+    JWT_SECRET,
+    { expiresIn: '7d' }
+  );
 }
 
 function optionalAuth(req: AuthedRequest, _res: Response, next: NextFunction) {

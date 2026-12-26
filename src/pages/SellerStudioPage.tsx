@@ -54,6 +54,7 @@ export const SellerStudioPage: React.FC = () => {
   const [obProdCat, setObProdCat] = useState('Home & Living');
   const [obProdPrice, setObProdPrice] = useState('1850');
   const [obBusy, setObBusy] = useState(false);
+  const [obError, setObError] = useState<string | null>(null);
 
   // Add Product form
   const [newProdOpen, setNewProdOpen] = useState(false);
@@ -95,6 +96,7 @@ export const SellerStudioPage: React.FC = () => {
 
   const handleOnboard = async (e: React.FormEvent) => {
     e.preventDefault();
+    setObError(null);
     setObBusy(true);
     try {
       const res = await apiFetch<{ brandId: string; slug: string; token: string; user: any }>('/api/seller/onboard', {
@@ -112,6 +114,8 @@ export const SellerStudioPage: React.FC = () => {
       });
       updateSession(res.token, res.user);
       loadStudio();
+    } catch (err: any) {
+      setObError(err.message || 'Could not publish brand storefront. Please try again.');
     } finally {
       setObBusy(false);
     }
@@ -536,6 +540,8 @@ export const SellerStudioPage: React.FC = () => {
               </div>
             </div>
 
+            {obError && <p className="text-xs text-[#8E1F24] font-medium">{obError}</p>}
+
             <button
               type="submit"
               disabled={obBusy}
@@ -572,6 +578,16 @@ export const SellerStudioPage: React.FC = () => {
           <p className="text-xs text-[#F7F4EE]/70 mt-1">{activeBrand.tagline}</p>
         </div>
         <div className="flex flex-wrap gap-2.5 relative z-10">
+          <button
+            onClick={() => {
+              setTab('inventory');
+              setNewProdOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F9F2E2] text-[#361014] hover:bg-[#E8C99B] text-xs font-semibold cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add Product
+          </button>
           <Link
             to={`/brand/${activeBrand.slug}`}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F7F4EE]/12 hover:bg-[#F7F4EE]/20 text-xs font-medium"
@@ -616,6 +632,28 @@ export const SellerStudioPage: React.FC = () => {
       {/* TAB 1: OVERVIEW */}
       {tab === 'overview' && analytics && (
         <div className="space-y-6">
+          {(studio?.products.length || 0) === 0 && (
+            <div className="p-6 sm:p-8 rounded-3xl bg-[#F9F2E2] border-2 border-dashed border-[#8E1F24]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="font-editorial text-2xl sm:text-3xl font-semibold text-[#231412]">
+                  Introduce your first product to MERÉ
+                </h2>
+                <p className="text-xs text-[#231412]/70 mt-1">
+                  Your storefront <strong>{activeBrand.name}</strong> is live! Upload a photo, set your ₹ price &amp; stock, and publish your first object.
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setTab('inventory');
+                  setNewProdOpen(true);
+                }}
+                className="shrink-0 inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#361014] text-[#F9F2E2] hover:bg-[#8E1F24] text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Add Your First Product
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {[
               { label: 'Studio Revenue', val: formatINR(analytics.totalRevenueInr) },
